@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/MarqSpec.WheelStrategyDashboard.IntegrationTests/MarqSpec.WheelStrategyDashboard.IntegrationTests.csproj" />
+    <Project Path="tests/MarqSpec.WheelStrategyDashboard.UnitTests/MarqSpec.WheelStrategyDashboard.UnitTests.csproj" />
+  </Folder>
+  <Project Path="MarqSpec.WheelStrategyDashboard.Api/MarqSpec.WheelStrategyDashboard.Api.csproj" />
+  <Project Path="MarqSpec.WheelStrategyDashboard.Core/MarqSpec.WheelStrategyDashboard.Core.csproj" />
+  <Project Path="MarqSpec.WheelStrategyDashboard.Providers/MarqSpec.WheelStrategyDashboard.Providers.csproj" />
+</Solution>

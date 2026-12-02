@@ -1,0 +1,77 @@
+# Local development for Wheel Strategy Dashboard: every service built from source.
+# Ports are published on 127.0.0.1 only - nothing here is reachable from the network you are on
+# (NFR-6; CONVENTIONS.md §12).
+#
+#   cp .env.example .env            # and set POSTGRES_PASSWORD and WHEEL_API_KEY
+#   docker compose up --build
+#   docker compose --profile test build unit-tests
+
+services:
+  wheelstrategydashboard.api:
+    image: wheel-strategy-dashboard-wheelstrategydashboard.api:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        VERSION: 0.0.0-dev
+    ports:
+      - "127.0.0.1:5080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Database__ConnectionString: Host=postgres;Port=5432;Database=wheel;Username=wheel;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Optional: empty means the synthetic market.
+      Alpaca__KeyId: ${ALPACA_KEY_ID:-}
+      Alpaca__SecretKey: ${ALPACA_SECRET_KEY:-}
+      # One Owner key from .env (D-15); the API refuses to start without a key, and never prints it.
+      ApiKeys__Keys__0__Name: owner
+      ApiKeys__Keys__0__Group: Owner
+      ApiKeys__Keys__0__Key: ${WHEEL_API_KEY:?set WHEEL_API_KEY in .env}
+      # The dashboard calls the API straight from the browser (D-16): its origin, as either name opens it.
+      Cors__AllowedOrigins__0: http://localhost:5173
+      Cors__AllowedOrigins__1: http://127.0.0.1:5173
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Postgres 17 (ARCHITECTURE.md D-9). Local only; the password comes from .env, never from source.
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: wheel
+      POSTGRES_USER: wheel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wheel -d wheel"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  dashboard:
+    image: wheel-strategy-dashboard-dashboard:dev
+    build:
+      context: .
+      dockerfile: src/dashboard/Dockerfile
+      target: runtime
+      args:
+        VERSION: 0.0.0-dev
+        # Public, inlined into the bundle (CONVENTIONS.md §6): where the browser finds the API (D-16).
+        VITE_API_BASE_URL: http://localhost:5080
+    ports:
+      - "127.0.0.1:5173:8080"
+
+  unit-tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    # The tests run while the `test` stage builds; this only reports success.
+    command: ["true"]
+
+volumes:
+  postgres-data:

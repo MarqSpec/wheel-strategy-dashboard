@@ -1,0 +1,79 @@
+using MarqSpec.WheelStrategyDashboard.Api.Auth;
+using Microsoft.Extensions.Options;
+
+namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
+
+public class ApiKeyStoreTests
+{
+    private const string OwnerKey = "synthetic-owner-key-0123456789abcdef0123";
+    private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
+
+    private static ApiKeyStore Store(params ApiKeyEntry[] keys)
+    {
+        var options = A.Fake<IOptions<ApiKeyOptions>>();
+        A.CallTo(() => options.Value).Returns(new ApiKeyOptions { Keys = [.. keys] });
+        return new ApiKeyStore(options);
+    }
+
+    private static ApiKeyStore TwoKeys() => Store(
+        new ApiKeyEntry { Name = "owner", Key = OwnerKey, Group = "Owner" },
+        new ApiKeyEntry { Name = "reader", Key = ReaderKey, Permissions = ["scanner:read"] });
+
+    [Fact]
+    public void Find_ShouldReturnTheKeysNameAndPermissions_WhenTheKeyMatches()
+    {
+        var identity = TwoKeys().Find(ReaderKey);
+
+        identity.Should().NotBeNull();
+        identity!.Name.Should().Be("reader");
+        identity.Permissions.Should().BeEquivalentTo([ApiPermission.ScannerRead]);
+    }
+
+    [Fact]
+    public void Find_ShouldExpandTheGroup_WhenTheKeyWasIssuedFromOne()
+    {
+        var identity = TwoKeys().Find(OwnerKey);
+
+        identity!.Permissions.Should().BeEquivalentTo(Enum.GetValues<ApiPermission>());
+    }
+
+    [Fact]
+    public void Find_ShouldUniteTheGroupAndTheListedPermissions_WhenTheKeyHasBoth()
+    {
+        var store = Store(new ApiKeyEntry
+        {
+            Name = "reader-plus",
+            Key = ReaderKey,
+            Group = "ReadOnly",
+            Permissions = ["backtest:run"],
+        });
+
+        store.Find(ReaderKey)!.Permissions.Should().BeEquivalentTo(
+        [
+            ApiPermission.ScannerRead, ApiPermission.PositionsRead, ApiPermission.HistoryRead, ApiPermission.BacktestRead,
+            ApiPermission.BacktestRun,
+        ]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("synthetic-unknown-key-0123456789abcdef01")]
+    [InlineData("SYNTHETIC-OWNER-KEY-0123456789ABCDEF0123")]
+    [InlineData("synthetic-owner-key-0123456789abcdef012")]
+    [InlineData("synthetic-owner-key-0123456789abcdef01234")]
+    [InlineData(" synthetic-owner-key-0123456789abcdef0123")]
+    public void Find_ShouldReturnNull_WhenThePresentedKeyIsNotExactlyAConfiguredKey(string? presented)
+    {
+        TwoKeys().Find(presented).Should().BeNull();
+    }
+
+    // Grants are never inherited: the second key gets only its own permissions, not the first one's.
+    [Fact]
+    public void Find_ShouldReturnOnlyThatKeysPermissions_WhenAnotherKeyHoldsMore()
+    {
+        var identity = TwoKeys().Find(ReaderKey);
+
+        identity!.Permissions.Should().NotContain(ApiPermission.PositionsWrite);
+    }
+}

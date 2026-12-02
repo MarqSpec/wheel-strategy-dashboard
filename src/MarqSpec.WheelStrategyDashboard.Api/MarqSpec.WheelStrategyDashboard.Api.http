@@ -1,0 +1,32 @@
+@MarqSpec.WheelStrategyDashboard.Api_HostAddress = http://localhost:5119
+# A key holding scanner:read and scanner:run, and history:read for the History request (ApiKeys__Keys__<n>__Key); never commit a real one.
+@ApiKey = synthetic-replace-with-your-own-key-0123456789
+
+GET {{MarqSpec.WheelStrategyDashboard.Api_HostAddress}}/api/scanner/filter-schema
+X-Api-Key: {{ApiKey}}
+
+###
+
+POST {{MarqSpec.WheelStrategyDashboard.Api_HostAddress}}/api/scanner/runs
+X-Api-Key: {{ApiKey}}
+Content-Type: application/json
+
+{ "version": 1, "cash": 10000, "maxSharePrice": 100 }
+
+###
+
+GET {{MarqSpec.WheelStrategyDashboard.Api_HostAddress}}/api/scanner/runs/latest
+X-Api-Key: {{ApiKey}}
+
+###
+
+GET {{MarqSpec.WheelStrategyDashboard.Api_HostAddress}}/api/scanner/schedule
+X-Api-Key: {{ApiKey}}
+
+###
+
+# The accuracy measures need history:read; ticker, from and to are optional.
+GET {{MarqSpec.WheelStrategyDashboard.Api_HostAddress}}/api/history/?ticker=GLBX&from=2026-01-01&to=2026-12-31
+X-Api-Key: {{ApiKey}}
+
+###

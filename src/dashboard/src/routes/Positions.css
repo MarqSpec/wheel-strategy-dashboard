@@ -1,0 +1,142 @@
+/* Layout for the Positions tab, following the positions wireframe. */
+
+.positions {
+  text-align: left;
+  padding: 16px 24px;
+}
+
+.positions table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85em;
+}
+
+.positions th,
+.positions td {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.positions caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.positions .note {
+  font-size: 0.85em;
+}
+
+.positions .cycle {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.positions .cycle-figures {
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  gap: 2px 16px;
+  margin: 8px 0;
+}
+
+.positions .cycle-figures dt {
+  font-size: 0.75em;
+  grid-row: 1;
+}
+
+.positions .cycle-figures dd {
+  margin: 0;
+  color: var(--text-h);
+  grid-row: 2;
+}
+
+.positions .strip-and-cutoffs {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) 2fr;
+  gap: 16px;
+  align-items: start;
+  margin: 12px 0;
+}
+
+.positions .price-strip {
+  position: relative;
+  list-style: none;
+  margin: 24px 0;
+  padding: 0;
+  height: 48px;
+  border-top: 2px solid var(--border);
+}
+
+.positions .price-strip .mark {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  border-left: 1px solid var(--text);
+  padding: 4px 0 0 4px;
+  font-size: 0.75em;
+  white-space: nowrap;
+}
+
+.positions .price-strip .mark:nth-child(even) {
+  top: -28px;
+}
+
+.positions .price-strip .now {
+  border-left: 2px solid var(--accent);
+  color: var(--text-h);
+  font-weight: 600;
+}
+
+.positions tr.hit {
+  background: var(--accent-bg);
+}
+
+.positions .hit-count,
+.positions tr.hit strong {
+  color: var(--accent);
+}
+
+.positions .leg-form .field {
+  display: grid;
+  grid-template-columns: 160px 240px 1fr;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.positions .field-error,
+.positions .form-error {
+  color: #c62828;
+  font-size: 0.85em;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.positions .void td,
+.positions .void-reason {
+  color: var(--text);
+}
+
+.positions .cycle-actions {
+  margin: 0 0 8px;
+}
+
+.positions .void-form {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.positions .inline-form {
+  display: inline;
+}

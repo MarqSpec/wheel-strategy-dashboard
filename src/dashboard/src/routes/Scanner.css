@@ -1,0 +1,155 @@
+/* Layout for the Scanner tab, following the scanner wireframe. */
+
+.scanner {
+  text-align: left;
+  padding: 16px 24px;
+}
+
+.scanner .badge {
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  padding: 0 6px;
+  font-size: 0.8em;
+}
+
+.scanner .note,
+.scanner .run-line {
+  font-size: 0.85em;
+}
+
+.scanner .partial strong {
+  color: var(--accent);
+}
+
+.scanner .scan-filter {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.scanner .scan-filter .fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 4px 16px;
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.scanner .scan-filter legend {
+  font-size: 0.85em;
+  padding: 0;
+}
+
+.scanner .scan-filter .field {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.scanner .field-error,
+.scanner [role="alert"] {
+  color: #c62828;
+  font-size: 0.85em;
+}
+
+.scanner .actions button {
+  margin-right: 8px;
+}
+
+.scanner table.candidates {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85em;
+}
+
+.scanner .candidates caption {
+  text-align: left;
+  font-size: 0.85em;
+  padding: 4px 0;
+}
+
+.scanner .candidates th,
+.scanner .candidates td {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.scanner .candidates button.sort,
+.scanner .candidates button.score-value {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.scanner .candidates button.score-value {
+  border-bottom: 1px dotted currentColor;
+}
+
+.scanner .score {
+  position: relative;
+}
+
+.scanner .score-inputs {
+  position: absolute;
+  z-index: 1;
+  top: 1.6em;
+  right: 0;
+  min-width: 280px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  white-space: normal;
+}
+
+.scanner .score-inputs dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+}
+
+.scanner .score-inputs dl div {
+  display: contents;
+}
+
+.scanner .score-inputs dd {
+  margin: 0;
+}
+
+.scanner .sparkline {
+  color: var(--text-h);
+  vertical-align: middle;
+}
+
+.scanner .liquidity {
+  display: grid;
+  gap: 2px;
+}
+
+.scanner .liquidity-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scanner .spark-tag {
+  width: 2.2em;
+  font-size: 0.7em;
+  color: var(--text);
+}
+
+.scanner .empty,
+.scanner .error {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 12px 16px;
+}
