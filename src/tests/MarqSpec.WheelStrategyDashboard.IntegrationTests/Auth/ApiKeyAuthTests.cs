@@ -5,8 +5,8 @@ using System.Text;
 namespace MarqSpec.WheelStrategyDashboard.IntegrationTests.Auth;
 
 /// <summary>
-/// The running API with two synthetic keys made for this run: one holding <c>scanner:read</c>, one holding only
-/// <c>positions:write</c>. Logging is at Trace, the most the host can write, for the log scan.
+/// The running API with three synthetic keys made for this run: one holding <c>scanner:read</c>, one holding only
+/// <c>positions:write</c> and one holding only <c>metrics:read</c>, as Prometheus's would (D-24). Logging is at Trace, the most the host can write, for the log scan.
 /// </summary>
 public sealed class KeyedServerFixture : IAsyncLifetime
 {
@@ -15,6 +15,9 @@ public sealed class KeyedServerFixture : IAsyncLifetime
 
     /// <summary>Holds <c>positions:write</c> only.</summary>
     public string WriterKey { get; } = NewKey();
+
+    /// <summary>Holds <c>metrics:read</c> only.</summary>
+    public string MetricsKey { get; } = NewKey();
 
     /// <summary>Configured nowhere.</summary>
     public string UnknownKey { get; } = NewKey();
@@ -33,6 +36,9 @@ public sealed class KeyedServerFixture : IAsyncLifetime
             ["ApiKeys__Keys__1__Name"] = "writer",
             ["ApiKeys__Keys__1__Key"] = WriterKey,
             ["ApiKeys__Keys__1__Permissions__0"] = "positions:write",
+            ["ApiKeys__Keys__2__Name"] = "prometheus",
+            ["ApiKeys__Keys__2__Key"] = MetricsKey,
+            ["ApiKeys__Keys__2__Permissions__0"] = "metrics:read",
             // A console-provider rule outranks appsettings.json's "Microsoft.AspNetCore": "Warning" for every
             // category. A variable named for that category would carry a dot, and /bin/sh (dash) drops such a
             // variable before the child starts, so the scan would read Warning-level output on Linux.
@@ -112,6 +118,33 @@ public class ApiKeyAuthTests(KeyedServerFixture fixture) : IClassFixture<KeyedSe
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // D-24: /metrics needs a key holding metrics:read (NFR-1), as Prometheus's scrape presents.
+    [Fact]
+    public async Task Get_ShouldReturn401_WhenTheRouteIsMetricsAndNoKeyIsPresented()
+    {
+        using var response = await GetAsync("/metrics", key: null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Get_ShouldReturn403_WhenTheRouteIsMetricsAndTheKeyLacksMetricsRead()
+    {
+        using var response = await GetAsync("/metrics", fixture.ReaderKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("# TYPE", "a refusal leaks no metric");
+    }
+
+    [Fact]
+    public async Task Get_ShouldReturn200_WhenTheRouteIsMetricsAndTheKeyHoldsMetricsRead()
+    {
+        using var response = await GetAsync("/metrics", fixture.MetricsKey);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("# TYPE");
+    }
+
     // NFR-2: no key, plain or hashed, in the process's diagnostic output or its metrics, after every outcome.
     [Fact]
     public async Task Output_ShouldHoldNoKeyMaterial_WhenEveryOutcomeHasBeenServed()
@@ -121,6 +154,7 @@ public class ApiKeyAuthTests(KeyedServerFixture fixture) : IClassFixture<KeyedSe
         (await GetAsync(ScannerReadRoute, fixture.UnknownKey)).Dispose();
         (await GetAsync(ScannerReadRoute, fixture.WriterKey)).Dispose();
         (await GetAsync(ScannerReadRoute, fixture.ReaderKey)).Dispose();
+        (await GetAsync(ScannerReadRoute, fixture.MetricsKey)).Dispose();
         (await GetAsync($"{ScannerReadRoute}?{probe}", fixture.ReaderKey)).Dispose();
 
         // The scan must first prove it reads the requests' own log lines and metrics, or an empty output passes.
@@ -128,7 +162,7 @@ public class ApiKeyAuthTests(KeyedServerFixture fixture) : IClassFixture<KeyedSe
         var output = fixture.Server.Output;
         var metricsText = await MetricsWithAsync("/api/scanner/filter-schema");
 
-        foreach (var material in KeyMaterial(fixture.ReaderKey, fixture.WriterKey, fixture.UnknownKey))
+        foreach (var material in KeyMaterial(fixture.ReaderKey, fixture.WriterKey, fixture.MetricsKey, fixture.UnknownKey))
         {
             output.Should().NotContain(material);
             metricsText.Should().NotContain(material);
@@ -141,7 +175,7 @@ public class ApiKeyAuthTests(KeyedServerFixture fixture) : IClassFixture<KeyedSe
         var text = "";
         for (var attempt = 0; attempt < 20; attempt++)
         {
-            using var metrics = await GetAsync("/metrics", key: null);
+            using var metrics = await GetAsync("/metrics", fixture.MetricsKey);
             text = await metrics.Content.ReadAsStringAsync();
             if (text.Contains($"http_route=\"{route}\"", StringComparison.Ordinal))
             {

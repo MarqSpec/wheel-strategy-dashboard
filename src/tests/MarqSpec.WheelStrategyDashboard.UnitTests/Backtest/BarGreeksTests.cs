@@ -3,7 +3,7 @@ using MarqSpec.WheelStrategyDashboard.Core.Wheel;
 
 namespace MarqSpec.WheelStrategyDashboard.UnitTests.Backtest;
 
-// The IV and delta each cached option bar carries (FR-13): Black-Scholes values from Hull's textbook, a round trip
+// The IV and delta each cached option bar carries (FR-13.4, FR-13.5): Black-Scholes values from Hull's textbook, a round trip
 // from a price back to the volatility that made it, and the bars whose IV is unknown.
 public class BarGreeksTests
 {

@@ -91,32 +91,36 @@ async function fillForm(fields: Partial<Record<"tickers" | "from" | "to" | "cash
 }
 
 describe("Backtest", () => {
-  it("should ask for the API key when none has been entered", async () => {
+  it("should ask for the API key when the API answers 401", async () => {
     setApiKey(null);
+    server.use(
+      http.get("/api/backtest/runs", () => new HttpResponse(null, { status: 401 })),
+      http.get("/api/rules/", () => new HttpResponse(null, { status: 401 })),
+    );
     renderBacktest();
 
     expect(await screen.findByLabelText("API key")).toBeInTheDocument();
   });
 
-  it("should ask for the key again with the API's reason when the key lacks the permission", async () => {
+  it("should keep the key and show the error when the key lacks the permission", async () => {
     setApiKey(KEY);
     serveBacktest({ runs: () => [] });
     server.use(http.get("/api/backtest/runs", () => HttpResponse.json({ title: "Forbidden" }, { status: 403 })));
     renderBacktest();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("this API key does not hold the permission");
-    expect(screen.getByLabelText("API key")).toBeInTheDocument();
-    expect(hasApiKey()).toBe(false);
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+    expect(hasApiKey()).toBe(true);
   });
 
-  it("should forget the key and ask for it again when the API does not know it", async () => {
+  it("should ask for the key again and keep it when the API does not know it and still requires one", async () => {
     setApiKey(KEY);
     serveBacktest();
     server.use(http.get("/api/backtest/runs", () => HttpResponse.json({ title: "Unauthorized" }, { status: 401 })));
     renderBacktest();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Unauthorized: enter a valid API key.");
-    expect(hasApiKey()).toBe(false);
+    expect(hasApiKey()).toBe(true);
   });
 
   it("should start the run with the D-12 fill defaults, 25% of the spread and no commission, when they are left as shown", async () => {
@@ -287,7 +291,12 @@ describe("Backtest", () => {
       name: "Equity from $24,998.04 on 2026-03-02 to $26,459.66 on 2026-06-30; lowest $24,998.04, highest $26,459.66.",
     });
     // Higher equity is drawn higher: the lowest point sits on the bottom edge and the highest on the top.
-    expect(curve.querySelector("path")).toHaveAttribute("d", "M0.0 120.0L300.0 80.4L600.0 0.0");
+    expect(curve.querySelector("path")).toHaveAttribute("d", "M0,120L300,80.4L600,0");
+    expect(curve.querySelector("line.baseline")).toBeInTheDocument();
+    expect(curve.querySelector("path.fill")).toBeInTheDocument();
+    const chart = curve.parentElement as HTMLElement;
+    expect(within(chart).getByText("$26,459.66")).toBeInTheDocument();
+    expect(within(chart).getByText("$24,998.04")).toBeInTheDocument();
 
     const cycles = panel("Cycles");
     const rows = within(cycles).getAllByRole("row").slice(1);
@@ -308,6 +317,44 @@ describe("Backtest", () => {
     expect(screen.getByText("bars to 2026-06-30").parentElement).toHaveTextContent("DELAYED bars to 2026-06-30");
   });
 
+  // FR-17: the tab badges the run's bars wherever they were not live (UC-4).
+  it("should show the DELAYED badge with the last session its bars reach when the run read delayed bars", async () => {
+    setApiKey(KEY);
+    serveBacktest();
+    renderBacktest();
+
+    const line = await screen.findByText("bars to 2026-06-30");
+    const badge = within(line).getByText("DELAYED");
+    expect(badge).toHaveClass("badge");
+    expect(line).toHaveTextContent(/^DELAYED bars to 2026-06-30$/);
+  });
+
+  it("should show the SIMULATED badge when the run read the synthetic market", async () => {
+    setApiKey(KEY);
+    serveBacktest({
+      runs: () => [backtestSummary({ freshness: "simulated" })],
+      run: (id) => backtestRun({}, { id, freshness: "simulated" }),
+    });
+    renderBacktest();
+
+    const line = await screen.findByText("bars to 2026-06-30");
+    expect(within(line).getByText("SIMULATED")).toHaveClass("badge", "badge--simulated");
+    expect(line).toHaveTextContent(/^SIMULATED bars to 2026-06-30$/);
+  });
+
+  it("should show no badge when the run's bars were live", async () => {
+    setApiKey(KEY);
+    serveBacktest({
+      runs: () => [backtestSummary({ freshness: "live" })],
+      run: (id) => backtestRun({}, { id, freshness: "live" }),
+    });
+    renderBacktest();
+
+    await screen.findByRole("region", { name: "Results" });
+    expect(screen.queryByText("bars to 2026-06-30")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^(DELAYED|SIMULATED|LIVE)$/)).not.toBeInTheDocument();
+  });
+
   it("should list the past runs and reopen one from its link", async () => {
     setApiKey(KEY);
     const posted = serveBacktest({
@@ -315,11 +362,11 @@ describe("Backtest", () => {
         backtestSummary(),
         backtestSummary({
           id: 6,
-          startedAt: "2026-12-05T21:20:00+00:00",
+          startedAt: "2026-12-05T21:20:00Z",
           tickers: ["INIT"],
           statistics: { ...backtestSummary().statistics!, cycleCount: 9, closedCycleCount: 8, totalReturn: 0.041 },
         }),
-        backtestSummary({ id: 5, startedAt: "2026-12-05T20:58:00+00:00", tickers: ["STRK"], status: "cancelled", statistics: null }),
+        backtestSummary({ id: 5, startedAt: "2026-12-05T20:58:00Z", tickers: ["STRK"], status: "cancelled", statistics: null }),
       ],
       run: (id) => backtestRun({}, id === 6 ? { id, tickers: ["INIT"] } : { id }),
     });
@@ -440,6 +487,10 @@ describe("Backtest", () => {
   }
 
   it("should word nothing as an edge, a grade, a forecast or advice in a run, its hovers, a running run and the key state", async () => {
+    server.use(
+      http.get("/api/backtest/runs", () => new HttpResponse(null, { status: 401 })),
+      http.get("/api/rules/", () => new HttpResponse(null, { status: 401 })),
+    );
     const key = renderBacktest();
     await screen.findByLabelText("API key");
     expect(shownWords(key.container)).not.toMatch(ADVICE);
@@ -607,6 +658,32 @@ describe("Backtest", () => {
     expect(await screen.findByRole("region", { name: "Results" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Running" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(posted.cancelled).toEqual([8]);
+  });
+
+  it("should say why beside the form, and show the run finish, when the cancel lands during its save", async () => {
+    setApiKey(KEY);
+    let saved = false;
+    const detail =
+      "Conflict: that backtest is already finishing, so it can no longer be cancelled; " +
+      "its outcome is being stored.";
+    const posted = serveBacktest({
+      runs: () => [saved ? backtestSummary({ id: 8 }) : runningRun().summary],
+      run: (id) => (saved ? backtestRun({}, { id }) : runningRun(id)),
+      cancel: () => {
+        saved = true;
+        return HttpResponse.json({ title: "Conflict", detail }, { status: 409 });
+      },
+    });
+    renderBacktest();
+
+    const running = await screen.findByRole("region", { name: "Running" });
+    await userEvent.setup().click(within(running).getByRole("button", { name: "Cancel run" }));
+
+    expect(await within(panel("Set up a run")).findByRole("alert")).toHaveTextContent(detail);
+    expect(await screen.findByRole("region", { name: "Results" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Running" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "This run was cancelled" })).not.toBeInTheDocument();
     expect(posted.cancelled).toEqual([8]);
   });
 

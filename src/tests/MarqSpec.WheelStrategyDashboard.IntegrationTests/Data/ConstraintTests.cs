@@ -24,22 +24,38 @@ public sealed class ConstraintTests(MigratedDatabaseFixture database)
             .Where(e => e.ToString().Contains("UTC", StringComparison.Ordinal));
     }
 
+    // D-30: one row per version of a set; a second row for the same set and version is refused.
     [Fact]
-    public async Task SaveChanges_ShouldRefuse_WhenARuleSetNameIsTaken()
+    public async Task SaveChanges_ShouldRefuse_WhenARuleSetVersionIsTaken()
     {
-        var name = $"taken-{Guid.NewGuid():N}";
+        long setId;
         await using (var first = database.NewContext())
         {
-            first.Add(Seed.RuleSet(name));
+            var saved = Seed.RuleSet();
+            first.Add(saved);
             await first.SaveChangesAsync();
+            setId = saved.SetId;
         }
 
         await using var second = database.NewContext();
-        second.Add(Seed.RuleSet(name));
+        var copy = Seed.RuleSet();
+        second.Add(new SavedRuleSet { SetId = setId, Version = 1, Name = copy.Name, Rules = copy.Rules, CreatedAt = copy.CreatedAt });
         var save = () => second.SaveChangesAsync();
 
         (await save.Should().ThrowAsync<DbUpdateException>())
             .WithInnerException<PostgresException>().Which.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
+    }
+
+    [Fact]
+    public async Task SaveChanges_ShouldRefuse_WhenARuleSetVersionIsBelowOne()
+    {
+        await using var db = database.NewContext();
+        var copy = Seed.RuleSet();
+        db.Add(new SavedRuleSet { Version = 0, Name = copy.Name, Rules = copy.Rules, CreatedAt = copy.CreatedAt });
+        var save = () => db.SaveChangesAsync();
+
+        (await save.Should().ThrowAsync<DbUpdateException>())
+            .WithInnerException<PostgresException>().Which.SqlState.Should().Be(PostgresErrorCodes.CheckViolation);
     }
 
     // FR-10: the candidate a cycle was opened from cannot be deleted from under the link.

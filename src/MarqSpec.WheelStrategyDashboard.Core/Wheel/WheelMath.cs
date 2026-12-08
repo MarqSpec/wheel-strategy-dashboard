@@ -77,6 +77,7 @@ public static class WheelMath
         decimal premiumPerShare, decimal strike, int contracts, int daysToExpiry, decimal fees) =>
         AnnualizedReturn(Credit(premiumPerShare, contracts, fees), Collateral(strike, contracts), daysToExpiry);
 
+    // reference: ARCHITECTURE.md D-27;
     /// <summary>
     /// A covered call's annualized return: its credit net of fees over the capital the shares tied up when they
     /// were assigned, 100 × assignment strike × contracts, so a cycle's put and calls are measured on one capital.

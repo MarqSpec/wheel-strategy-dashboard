@@ -2,6 +2,19 @@ using MarqSpec.WheelStrategyDashboard.Core.Backtest;
 
 namespace MarqSpec.WheelStrategyDashboard.Api.Backtest;
 
+/// <summary>What a cancel came to.</summary>
+public enum CancelOutcome
+{
+    /// <summary>The run was asked to stop; it is stored as cancelled.</summary>
+    Accepted,
+
+    /// <summary>The run named is not the one running.</summary>
+    NotRunning,
+
+    /// <summary>The run has started to store how it ended, complete or failed; it is not stopped and ends as stored.</summary>
+    Saving,
+}
+
 // reference: REQUIREMENTS.md FR-14, FR-15;
 /// <summary>
 /// Runs one backtest at a time in the background of the API process, keeps its progress, and cancels it on request.
@@ -18,6 +31,7 @@ public sealed partial class BacktestCoordinator(
     private CancellationTokenSource? _cancel;
     private long? _runId;
     private BacktestProgress? _progress;
+    private bool _saving;
 
     /// <summary>Whether a backtest is running now.</summary>
     public bool IsRunning => _gate.CurrentCount == 0;
@@ -44,6 +58,7 @@ public sealed partial class BacktestCoordinator(
         }
 
         long? stored = null;
+        var token = CancellationToken.None;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
@@ -51,7 +66,6 @@ public sealed partial class BacktestCoordinator(
             var run = await backtests.StartAsync(request, cancellationToken);
             stored = run.Id;
             var progress = new BacktestProgress(BacktestStep.Loading, 0, run.Tickers.Count);
-            CancellationToken token;
             lock (_lock)
             {
                 _runId = run.Id;
@@ -70,7 +84,7 @@ public sealed partial class BacktestCoordinator(
         {
             if (stored is { } runId)
             {
-                await FailAsync(runId);
+                await EndOnErrorAsync(runId, token);
             }
 
             Clear();
@@ -79,18 +93,29 @@ public sealed partial class BacktestCoordinator(
         }
     }
 
-    /// <summary>Asks run <paramref name="runId"/> to stop; false when it is not the one running.</summary>
-    public bool TryCancel(long runId)
+    /// <summary>
+    /// Asks run <paramref name="runId"/> to stop. <see cref="CancelOutcome.Saving"/> once it has started to store how it
+    /// ended, its result or a failure, when it is no longer stopped; <see cref="CancelOutcome.NotRunning"/>
+    /// when it is not the one running.
+    /// </summary>
+    public CancelOutcome TryCancel(long runId)
     {
+        // Decided under the same lock as the saving mark (TryMarkFinishing), so a cancel lands wholly before the run
+        // starts to store its end, and stops it, or after, and is refused: a 202 always ends cancelled.
         lock (_lock)
         {
             if (_runId != runId || _cancel is null)
             {
-                return false;
+                return CancelOutcome.NotRunning;
+            }
+
+            if (_saving)
+            {
+                return CancelOutcome.Saving;
             }
 
             _cancel.Cancel();
-            return true;
+            return CancelOutcome.Accepted;
         }
     }
 
@@ -107,14 +132,20 @@ public sealed partial class BacktestCoordinator(
         {
             await using var scope = scopes.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<BacktestService>()
-                .RunAsync(runId, new Reporter(this, runId), cancellationToken);
+                .RunAsync(runId, new Reporter(this, runId), cancellationToken, () =>
+                {
+                    if (!TryMarkFinishing(runId, cancellationToken))
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                });
         }
 #pragma warning disable CA1031 // The run is stored as failed whatever went wrong; nothing is left to throw to.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
             LogRunFailed(logger, ex.GetType().Name);
-            await FailAsync(runId);
+            await EndOnErrorAsync(runId, cancellationToken);
         }
         finally
         {
@@ -134,12 +165,62 @@ public sealed partial class BacktestCoordinator(
         }
     }
 
+    // Called just before run runId stores how it ended: its result or a provider failure (BacktestService.RunAsync), or
+    // an unexpected error (EndOnErrorAsync). False when a cancel was accepted, or the API began to stop, first, so the
+    // run is stored cancelled instead; otherwise TryCancel answers Saving from here on. A run already marked stays
+    // marked, even once the API stops, so one that refused a cancel ends as stored, here failed when its save fails.
+    private bool TryMarkFinishing(long runId, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (_saving && _runId == runId)
+            {
+                return true;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            if (_runId == runId)
+            {
+                _saving = true;
+            }
+
+            return true;
+        }
+    }
+
+    // An error the run did not store itself: failed, unless a cancel was accepted before it, which ends cancelled.
+    private async Task EndOnErrorAsync(long runId, CancellationToken cancellationToken)
+    {
+        if (TryMarkFinishing(runId, cancellationToken))
+        {
+            await FailAsync(runId);
+            return;
+        }
+
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<BacktestService>().CancelAsync(runId, CancellationToken.None);
+        }
+#pragma warning disable CA1031 // The store itself is failing; the next start closes the run (CancelInterruptedAsync).
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogStoreFailed(logger, ex.GetType().Name);
+        }
+    }
+
     private void Clear()
     {
         lock (_lock)
         {
             _runId = null;
             _progress = null;
+            _saving = false;
             _cancel?.Dispose();
             _cancel = null;
         }
@@ -161,10 +242,10 @@ public sealed partial class BacktestCoordinator(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Backtest: the run stopped on a {Exception}; it is stored as failed.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Backtest: the run stopped on a {Exception}; it is stored as failed, or cancelled when a cancel was accepted first.")]
     private static partial void LogRunFailed(ILogger logger, string exception);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Backtest: the failed run could not be stored ({Exception}); the next start marks it.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Backtest: the stopped run could not be stored ({Exception}); the next start marks it.")]
     private static partial void LogStoreFailed(ILogger logger, string exception);
 
     // Sets the progress as it is reported, on the run's own thread, so a read never sees an older step.

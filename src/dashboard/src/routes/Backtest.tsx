@@ -6,13 +6,16 @@ import { ApiError } from "../api/client.ts";
 import type { RuleSetChoice } from "../api/scanner.ts";
 import { ApiKeyForm } from "../components/ApiKeyForm.tsx";
 import { ScoreInputs } from "../components/ScoreInputs.tsx";
+import { equityPaths } from "../charts/scales.ts";
+import { freshnessClass } from "../freshnessClass.ts";
 import { dollars, marketDateTime, price, signedDollars, signedPercent } from "../format.ts";
+import { useShellFreshness } from "../useShellFreshness.tsx";
 import "./Backtest.css";
 import { FIELD, FORM_DEFAULTS, LIMITS, POLL_MS, type BacktestData, type BacktestFormResult } from "./backtestData.ts";
 
 // The Backtest tab (UC-4): set up a run, follow and cancel it, read what it came to, and reopen a past one, from the
 // Backtest routes. Every statistic shows its sample size and is marked THIN under the run's threshold
-// (FR-20), and every assumption the run applied is listed with it (FR-14). A run simulates every trade; nothing here
+// (FR-20), and every assumption the run applied is listed with it (FR-14.6). A run simulates every trade; nothing here
 // places, changes or cancels an order (D-8).
 
 const count = new Intl.NumberFormat("en-US");
@@ -66,7 +69,7 @@ export function BacktestError() {
         : "Something went wrong.";
   return (
     <main className="backtest">
-      <h1>Backtest</h1>
+      <h1 className="page-title">Backtest</h1>
       <div className="error" role="alert">
         <p>
           <strong>The backtests couldn&apos;t be loaded</strong>
@@ -372,11 +375,7 @@ function EquityCurve({ points }: { points: BacktestRunView["equity"] }) {
   const values = points.map((p) => p.equity);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = max - min || 1;
-  const step = points.length > 1 ? CURVE_WIDTH / (points.length - 1) : 0;
-  const path = values
-    .map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)} ${(CURVE_HEIGHT - ((v - min) / span) * CURVE_HEIGHT).toFixed(1)}`)
-    .join("");
+  const { stroke, fill, baseline } = equityPaths(values, CURVE_WIDTH, CURVE_HEIGHT);
   const first = points[0];
   const last = points[points.length - 1];
   const label =
@@ -385,15 +384,18 @@ function EquityCurve({ points }: { points: BacktestRunView["equity"] }) {
   return (
     <section className="panel" aria-labelledby="backtest-equity-heading">
       <h3 id="backtest-equity-heading">Equity</h3>
-      <svg
-        className="equity"
-        role="img"
-        aria-label={label}
-        viewBox={`-2 -2 ${CURVE_WIDTH + 4} ${CURVE_HEIGHT + 4}`}
-        preserveAspectRatio="none"
-      >
-        <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      </svg>
+      <div className="equity">
+        <div className="equity-scale">
+          <span>{dollars(max)}</span>
+          <span>{dollars(min)}</span>
+        </div>
+        <svg role="img" aria-label={label} viewBox={`0 0 ${CURVE_WIDTH} ${CURVE_HEIGHT}`} preserveAspectRatio="none">
+          <title>{label}</title>
+          <path d={stroke} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+          <path className="fill" d={fill} stroke="none" />
+          <line className="baseline" x1="0" y1={baseline} x2={CURVE_WIDTH} y2={baseline} />
+        </svg>
+      </div>
       <p className="sub">{label}</p>
     </section>
   );
@@ -521,7 +523,7 @@ function Assumptions({ run }: { run: BacktestRunView }) {
             Data: daily bars {run.dataFrom} to {run.dataTo}
             {freshness !== null && freshness !== "live" && (
               <>
-                , <strong className="badge">{freshness.toUpperCase()}</strong>
+                , <strong className={freshnessClass(freshness)}>{freshness.toUpperCase()}</strong>
               </>
             )}
             .
@@ -539,8 +541,10 @@ function Results({ run }: { run: BacktestRunView }) {
       <p className="scope">{runLine(run.summary)}</p>
       <Statistics run={run} />
       <EquityCurve points={run.equity} />
-      <Cycles run={run} />
-      <Assumptions run={run} />
+      <div className="split">
+        <Cycles run={run} />
+        <Assumptions run={run} />
+      </div>
     </section>
   );
 }
@@ -609,23 +613,21 @@ function PastRuns({ runs, shown, thinBelow }: { runs: BacktestRunSummary[]; show
   );
 }
 
-function FreshnessBadge({ run }: { run: BacktestRunView }) {
-  const freshness = run.summary.freshness;
-  if (freshness === null || freshness === "live" || run.dataTo === null) {
-    return null;
-  }
-  return (
-    <p className="freshness">
-      <strong className="badge">{freshness.toUpperCase()}</strong> bars to {run.dataTo}
-    </p>
-  );
-}
-
 export function Backtest() {
   const data = useLoaderData<BacktestData>();
   const result = useActionData<BacktestFormResult | null>() ?? undefined;
   const revalidator = useRevalidator();
   const running = data.kind === "backtest" && data.run?.summary.status === "running";
+  const shown = data.kind === "backtest" ? data.run : null;
+  const freshness = shown?.summary.freshness;
+  const freshnessLine = useShellFreshness(
+    freshness !== null && freshness !== undefined && freshness !== "live" && shown?.dataTo !== null && shown?.dataTo !== undefined
+      ? [freshness]
+      : [],
+    freshness !== null && freshness !== undefined && freshness !== "live" && shown?.dataTo != null
+      ? `bars to ${shown.dataTo}`
+      : null,
+  );
 
   // A running backtest is read again until it stops; the loader then shows what it came to.
   useEffect(() => {
@@ -639,7 +641,7 @@ export function Backtest() {
   if (data.kind === "needs-key") {
     return (
       <main className="backtest">
-        <h1>Backtest</h1>
+        <h1 className="page-title">Backtest</h1>
         <ApiKeyForm message={data.message} />
       </main>
     );
@@ -649,18 +651,20 @@ export function Backtest() {
   const anyRunning = data.runs.some((r) => r.status === "running");
   return (
     <main className="backtest">
-      <h1>Backtest</h1>
+      <h1 className="page-title">Backtest</h1>
+      {freshnessLine}
       <p className="note">
         A backtest replays the rule set over past daily bars and reports what the simulated trades came to. {DISCLAIMER}
       </p>
-      {run !== null && <FreshnessBadge run={run} />}
-      <SetupForm ruleSets={data.ruleSets} result={result} running={anyRunning} />
+      <div className="split">
+        <SetupForm ruleSets={data.ruleSets} result={result} running={anyRunning} />
+        {run !== null && run.summary.status === "running" && <Running run={run} />}
+        {run !== null && (run.summary.status === "cancelled" || run.summary.status === "failed") && (
+          <Stopped summary={run.summary} />
+        )}
+      </div>
       {data.missing !== null && (
         <p role="alert">No backtest has the id {data.missing}; it may have been removed. Choose one of the past runs.</p>
-      )}
-      {run !== null && run.summary.status === "running" && <Running run={run} />}
-      {run !== null && (run.summary.status === "cancelled" || run.summary.status === "failed") && (
-        <Stopped summary={run.summary} />
       )}
       {run !== null && run.summary.statistics !== null && <Results run={run} />}
       <PastRuns runs={data.runs} shown={run?.summary.id ?? null} thinBelow={run?.thinBelow ?? null} />

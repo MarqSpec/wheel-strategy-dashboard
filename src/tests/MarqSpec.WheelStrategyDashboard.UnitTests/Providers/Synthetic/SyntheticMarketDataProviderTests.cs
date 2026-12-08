@@ -390,4 +390,48 @@ public class SyntheticMarketDataProviderTests
         actions.Where(a => a.Dividends.Count > 0).Should().OnlyContain(a => a.Dividends.Count == 4);
         actions.Should().OnlyContain(a => a.Splits.Count == 0);
     }
+
+    // --- the calendar (FR-4, D-29) ---
+
+    [Fact]
+    public async Task GetMarketCalendarAsync_ShouldLeaveOutHolidaysAndCloseEarly_WhenThanksgivingToNewYearIsRead()
+    {
+        var sessions = await CreateProvider().GetMarketCalendarAsync(new DateOnly(2026, 11, 23), new DateOnly(2027, 1, 4),
+            CancellationToken.None);
+        var byDate = sessions.ToDictionary(s => s.Date);
+
+        byDate.Should().NotContainKey(new DateOnly(2026, 11, 26), "Thanksgiving, the fourth Thursday of November");
+        byDate.Should().NotContainKey(new DateOnly(2026, 12, 25), "Christmas Day");
+        byDate.Should().NotContainKey(new DateOnly(2027, 1, 1), "New Year's Day");
+        byDate.Should().NotContainKey(new DateOnly(2026, 11, 28), "a Saturday");
+        byDate[new DateOnly(2026, 11, 27)].Close.Should().Be(new TimeOnly(13, 0), "the day after Thanksgiving closes early");
+        byDate[new DateOnly(2026, 12, 24)].Close.Should().Be(new TimeOnly(13, 0), "Christmas Eve closes early");
+        byDate[new DateOnly(2026, 12, 23)].Close.Should().Be(new TimeOnly(16, 0));
+        sessions.Should().OnlyContain(s => s.Open == new TimeOnly(9, 30) && s.Provenance.Freshness == Freshness.Simulated);
+        sessions.Select(s => s.Date).Should().BeInAscendingOrder();
+        sessions.Should().HaveCount(28, "31 weekdays less Thanksgiving, Christmas Day and New Year's Day");
+    }
+
+    [Theory]
+    [InlineData(2027, 7, 5, "Independence Day on a Sunday is observed on the Monday")]
+    [InlineData(2027, 12, 24, "Christmas Day on a Saturday is observed on the Friday")]
+    [InlineData(2027, 12, 31, "New Year's Day 2028 on a Saturday is observed on the Friday before")]
+    [InlineData(2026, 7, 3, "Independence Day 2026 on a Saturday is observed on the Friday")]
+    public async Task GetMarketCalendarAsync_ShouldMoveAWeekendHolidayToTheNearestWeekday_WhenItFallsOnAWeekend(
+        int year, int month, int day, string because)
+    {
+        var date = new DateOnly(year, month, day);
+
+        var sessions = await CreateProvider().GetMarketCalendarAsync(date.AddDays(-3), date.AddDays(3), CancellationToken.None);
+
+        sessions.Select(s => s.Date).Should().NotContain(date, because);
+    }
+
+    [Fact]
+    public async Task GetMarketCalendarAsync_ShouldThrowArgumentException_WhenTheRangeIsReversed()
+    {
+        var act = () => CreateProvider().GetMarketCalendarAsync(Today, Today.AddDays(-1), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
 }

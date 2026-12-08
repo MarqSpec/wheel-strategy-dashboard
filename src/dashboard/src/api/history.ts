@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { request } from "./client.ts";
+import { request, type Call } from "./client.ts";
 
 // The History route (INTERFACES.md): the accuracy measures as the API answers them, parsed at the
 // boundary. The tab only shows them; every figure arrives with its sample size and thin flag (FR-20).
@@ -22,6 +22,8 @@ const LinkedCycle = z.object({
   profit: z.number(),
   capital: z.number(),
   daysHeld: z.number(),
+  // A counted assignment or called away of the cycle was filled before its option's expiry.
+  earlyAssignment: z.boolean(),
 });
 export type LinkedCycle = z.infer<typeof LinkedCycle>;
 
@@ -94,7 +96,7 @@ export interface HistoryQuery {
 }
 
 /** The measures for `query`. */
-export function getHistory(query: HistoryQuery, signal?: AbortSignal): Promise<HistoryView> {
+export function getHistory(query: HistoryQuery, call?: Call): Promise<HistoryView> {
   const params = new URLSearchParams();
   for (const name of ["ticker", "from", "to"] as const) {
     if (query[name] !== "") {
@@ -102,5 +104,5 @@ export function getHistory(query: HistoryQuery, signal?: AbortSignal): Promise<H
     }
   }
   const search = params.size === 0 ? "" : `?${params.toString()}`;
-  return request("GET", `/api/history/${search}`, HistoryView, undefined, signal);
+  return request("GET", `/api/history/${search}`, HistoryView, undefined, call);
 }

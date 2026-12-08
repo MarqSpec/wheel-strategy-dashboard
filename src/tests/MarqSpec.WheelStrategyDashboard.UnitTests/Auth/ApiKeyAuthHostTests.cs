@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 
@@ -21,11 +22,12 @@ public class ApiKeyAuthHostTests
     private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
     private const string WriterKey = "synthetic-writer-key-0123456789abcdef012";
     private const string UnknownKey = "synthetic-unknown-key-0123456789abcdef01";
+    private const string MetricsKey = "synthetic-metrics-key-0123456789abcdef01";
 
     // The filter schema is a scanner:read route that needs no database.
     private const string ScannerReadRoute = "/api/scanner/filter-schema";
 
-    private static readonly Dictionary<string, string?> TwoKeys = new()
+    private static readonly Dictionary<string, string?> ConfiguredKeys = new()
     {
         ["ApiKeys:Keys:0:Name"] = "reader",
         ["ApiKeys:Keys:0:Key"] = ReaderKey,
@@ -33,16 +35,27 @@ public class ApiKeyAuthHostTests
         ["ApiKeys:Keys:1:Name"] = "writer",
         ["ApiKeys:Keys:1:Key"] = WriterKey,
         ["ApiKeys:Keys:1:Permissions:0"] = "positions:write",
+        ["ApiKeys:Keys:2:Name"] = "prometheus",
+        ["ApiKeys:Keys:2:Key"] = MetricsKey,
+        ["ApiKeys:Keys:2:Permissions:0"] = "metrics:read",
     };
 
     private static WebApplicationFactory<Program> Factory(
-        IReadOnlyDictionary<string, string?> settings, string environment = "Production", bool realMigrator = false) =>
+        IReadOnlyDictionary<string, string?> settings,
+        string environment = "Production",
+        List<LogLine>? messages = null,
+        bool realMigrator = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseEnvironment(environment);
             foreach (var (name, value) in settings)
             {
                 b.UseSetting(name, value);
+            }
+
+            if (messages is not null)
+            {
+                b.ConfigureLogging(logging => logging.AddProvider(new CollectingLoggerProvider(messages)));
             }
 
             if (!realMigrator)
@@ -58,7 +71,7 @@ public class ApiKeyAuthHostTests
 
     private static async Task<HttpResponseMessage> GetAsync(string path, string? key, string environment)
     {
-        using var factory = Factory(TwoKeys, environment);
+        using var factory = Factory(ConfiguredKeys, environment);
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (key is not null)
@@ -69,8 +82,8 @@ public class ApiKeyAuthHostTests
         return await client.SendAsync(request);
     }
 
-    // Every request case runs in Production and in Development, the environment compose starts.
-    public static TheoryData<string> Environments => new() { "Production", "Development" };
+    // Every request case runs in Production, Staging, and Development, the environment compose starts.
+    public static TheoryData<string> Environments => new() { "Production", "Staging", "Development" };
 
     [Theory]
     [MemberData(nameof(Environments))]
@@ -131,12 +144,53 @@ public class ApiKeyAuthHostTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    // NFR-7: Prometheus scrapes /metrics with no key; it carries bounded labels only.
+    // D-24: /metrics needs a key holding metrics:read, like every other route (NFR-1); Prometheus presents one.
     [Theory]
     [MemberData(nameof(Environments))]
-    public async Task Get_ShouldReturn200WithoutAKey_WhenTheRouteIsMetrics(string environment)
+    public async Task Get_ShouldReturn401_WhenTheRouteIsMetricsAndNoKeyIsPresented(string environment)
     {
         using var response = await GetAsync("/metrics", key: null, environment);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [MemberData(nameof(Environments))]
+    public async Task Get_ShouldReturn403_WhenTheRouteIsMetricsAndTheKeyLacksMetricsRead(string environment)
+    {
+        using var response = await GetAsync("/metrics", ReaderKey, environment);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [MemberData(nameof(Environments))]
+    public async Task Get_ShouldReturn200_WhenTheRouteIsMetricsAndTheKeyHoldsMetricsRead(string environment)
+    {
+        using var response = await GetAsync("/metrics", MetricsKey, environment);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("# TYPE");
+    }
+
+    // A metrics key reads the metrics and nothing else: it holds no other permission.
+    [Theory]
+    [MemberData(nameof(Environments))]
+    public async Task Get_ShouldReturn403_WhenTheMetricsKeyCallsAnotherRoute(string environment)
+    {
+        using var response = await GetAsync(ScannerReadRoute, MetricsKey, environment);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    // D-18 still holds: with no key configured, /metrics answers without one, as every route does.
+    [Fact]
+    public async Task Get_ShouldReturn200_WhenTheRouteIsMetricsAndNoKeyIsConfigured()
+    {
+        using var factory = Factory(new Dictionary<string, string?>(), "Development");
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(new Uri("/metrics", UriKind.Relative));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
@@ -156,7 +210,7 @@ public class ApiKeyAuthHostTests
     [InlineData("Development")]
     public void Endpoints_ShouldEachRequireAPermission_WhenTheyAreNotOnTheReviewedList(string environment)
     {
-        using var factory = Factory(TwoKeys, environment);
+        using var factory = Factory(ConfiguredKeys, environment);
         using var client = factory.CreateClient();
         var endpoints = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
@@ -177,40 +231,204 @@ public class ApiKeyAuthHostTests
     private static bool IsReviewedException(RouteEndpoint endpoint) =>
         endpoint.RoutePattern.RawText switch
         {
-            // Anonymous on purpose (D-15): Prometheus holds no key.
-            "/metrics" => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null,
             // Development only; needs a key, but no permission (D-15).
             "/openapi/{documentName}.json" => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null,
             _ => false,
         };
 
-    // NFR-1: with no key configured the API refuses to start, in every environment.
+    // D-18: Development, whatever the casing, serves without a key and restricts the host.
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("development")]
+    public async Task Get_ShouldReturn200_WhenNoKeyIsConfigured(string environment)
+    {
+        var messages = new List<LogLine>();
+        using var factory = Factory(new Dictionary<string, string?>(), environment, messages);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(ScannerReadRoute);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        messages.Should().Contain(m =>
+            m.Level == LogLevel.Warning
+            && m.Message.Contains($"environment {environment}", StringComparison.Ordinal)
+            && m.Message.Contains("DOTNET_ENVIRONMENT names the environment", StringComparison.Ordinal)
+            && !m.Message.Contains("OPEN:", StringComparison.Ordinal));
+    }
+
+    // Outside Development a keyless API with AllowedHosts '*' or unset does not start.
     [Theory]
     [InlineData("Production")]
-    [InlineData("Development")]
     [InlineData("Staging")]
-    public void Start_ShouldRefuse_WhenNoKeyIsConfigured(string environment)
+    public void Start_ShouldRefuse_WhenKeylessOutsideDevelopmentAndAllowedHostsIsWildcard(string environment)
     {
         using var factory = Factory(new Dictionary<string, string?>(), environment);
 
         var act = () => factory.CreateClient();
 
-        act.Should().Throw<Exception>().Where(e => FullMessage(e).Contains("no API key is configured"));
+        act.Should().Throw<Exception>().Where(e =>
+            FullMessage(e).Contains("keyless outside Development", StringComparison.Ordinal)
+            && FullMessage(e).Contains("AllowedHosts", StringComparison.Ordinal));
     }
 
-    // With the real migrator, pointed at a database nothing serves: the key check must stop the host before it
-    // tries to migrate. Were the order reversed, the start would fail on the connection instead.
-    [Fact]
-    public void Start_ShouldRefuseBeforeMigrating_WhenNoKeyIsConfiguredInDevelopment()
+    // A star beside a named host is still a wildcard, so the process does not start.
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void Start_ShouldRefuse_WhenKeylessOutsideDevelopmentAndAllowedHostsListsAStar(string environment)
     {
-        using var factory = Factory(
-            new Dictionary<string, string?> { ["Database:ConnectionString"] = UnreachableDatabase },
-            "Development",
-            realMigrator: true);
+        using var factory = Factory(new Dictionary<string, string?> { ["AllowedHosts"] = "a;*" }, environment);
 
         var act = () => factory.CreateClient();
 
-        act.Should().Throw<Exception>().Where(e => FullMessage(e).Contains("no API key is configured"));
+        act.Should().Throw<Exception>().Where(e =>
+            FullMessage(e).Contains("keyless outside Development", StringComparison.Ordinal)
+            && FullMessage(e).Contains("AllowedHosts", StringComparison.Ordinal));
+    }
+
+    // A list of separators names no host, so the filter would answer every Host and the process does not start.
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void Start_ShouldRefuse_WhenKeylessOutsideDevelopmentAndAllowedHostsListsNoHost(string environment)
+    {
+        using var factory = Factory(new Dictionary<string, string?> { ["AllowedHosts"] = ";" }, environment);
+
+        var act = () => factory.CreateClient();
+
+        act.Should().Throw<Exception>().Where(e =>
+            FullMessage(e).Contains("keyless outside Development", StringComparison.Ordinal)
+            && FullMessage(e).Contains("AllowedHosts", StringComparison.Ordinal));
+    }
+
+    // An explicit host list lets a keyless Production API start, and a rebound Host is still 400. The Critical line
+    // names the listen address, not AllowedHosts, as what limits who calls it.
+    [Fact]
+    public async Task Get_ShouldRejectAReboundHost_WhenKeylessOutsideDevelopmentAndHostsAreExplicit()
+    {
+        var messages = new List<LogLine>();
+        using var factory = Factory(
+            new Dictionary<string, string?> { ["AllowedHosts"] = "localhost" },
+            "Production",
+            messages);
+        using var client = factory.CreateClient();
+
+        using var allowed = await client.GetAsync(ScannerReadRoute);
+        using var rebound = await SendAsync(client, "rebind.evil.example");
+
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK);
+        rebound.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        messages.Should().Contain(m =>
+            m.Level == LogLevel.Critical
+            && m.Message.Contains("OPEN:", StringComparison.Ordinal)
+            && m.Message.Contains("Production", StringComparison.Ordinal)
+            && m.Message.Contains(
+                "Anyone who can reach this address can call every route; AllowedHosts only stops DNS rebinding.",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Get_ShouldReturn401_WhenNoKeyIsConfiguredAndAnUnknownKeyIsPresented()
+    {
+        using var factory = Factory(new Dictionary<string, string?>(), "Development");
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ScannerReadRoute);
+        request.Headers.Add(ApiKeyAuthenticationHandler.HeaderName, UnknownKey);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Get_ShouldReturn401_WhenAClientHeaderClaimsTheCallIsLocal()
+    {
+        using var factory = Factory(ConfiguredKeys, "Production");
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, ScannerReadRoute);
+        request.Headers.TryAddWithoutValidation("X-Local", "true");
+        request.Headers.TryAddWithoutValidation("X-Forwarded-Host", "127.0.0.1");
+        request.Headers.TryAddWithoutValidation("X-Forwarded-For", "127.0.0.1");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    // Development, whatever the casing, accepts the Prometheus scrape hosts and refuses any other.
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("development")]
+    public async Task Get_ShouldHonorDevelopmentHosts_WhenTheHostHeaderIsSet(string environment)
+    {
+        using var factory = Factory(new Dictionary<string, string?>(), environment);
+        using var client = factory.CreateClient();
+
+        using var prometheus = await SendAsync(client, "wheelstrategydashboard.api:8080");
+        using var docker = await SendAsync(client, "host.docker.internal");
+        using var rebound = await SendAsync(client, "rebind.evil.example");
+
+        prometheus.StatusCode.Should().Be(HttpStatusCode.OK);
+        docker.StatusCode.Should().Be(HttpStatusCode.OK);
+        rebound.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    // While no key is configured, a write from another origin is refused. A configured key leaves that guard off.
+    [Fact]
+    public async Task Post_ShouldRefuseAKeylessCrossOriginWrite_WhenNoKeyIsConfigured()
+    {
+        using var factory = Factory(
+            new Dictionary<string, string?>
+            {
+                ["AllowedHosts"] = "localhost",
+                ["Cors:AllowedOrigins:0"] = "http://127.0.0.1:5173",
+            },
+            "Production");
+        using var client = factory.CreateClient();
+
+        using var missing = await PostAsync(client, correlation: null, origin: null);
+        using var foreign = await PostAsync(client, correlation: "synthetic-correlation", origin: "http://evil.example");
+        using var allowed = await PostAsync(client, correlation: "synthetic-correlation", origin: "http://127.0.0.1:5173");
+
+        missing.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await missing.Content.ReadAsStringAsync()).Should().Contain("X-Correlation-Id");
+        foreign.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await foreign.Content.ReadAsStringAsync()).Should().Contain("this origin may not write");
+        allowed.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task Post_ShouldNotApplyTheKeylessGuard_WhenAKeyIsConfigured()
+    {
+        using var factory = Factory(ConfiguredKeys, "Production");
+        using var client = factory.CreateClient();
+
+        using var response = await PostAsync(client, correlation: null, origin: "http://evil.example");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string host)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ScannerReadRoute);
+        request.Headers.Host = host;
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string? correlation, string? origin)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/scanner/runs");
+        if (correlation is not null)
+        {
+            request.Headers.TryAddWithoutValidation("X-Correlation-Id", correlation);
+        }
+
+        if (origin is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+        }
+
+        return await client.SendAsync(request);
     }
 
     // The same order holds for every validated setting, the market-data options included: an invalid one stops
@@ -218,7 +436,7 @@ public class ApiKeyAuthHostTests
     [Fact]
     public void Start_ShouldRefuseBeforeMigrating_WhenAMarketDataSettingIsInvalidInDevelopment()
     {
-        var settings = new Dictionary<string, string?>(TwoKeys)
+        var settings = new Dictionary<string, string?>(ConfiguredKeys)
         {
             ["Database:ConnectionString"] = UnreachableDatabase,
             ["Alpaca:DataBaseUrl"] = "http://market-data.invalid",
@@ -250,6 +468,36 @@ public class ApiKeyAuthHostTests
 
     private static string FullMessage(Exception e) =>
         e.InnerException is null ? e.Message : $"{e.Message} {FullMessage(e.InnerException)}";
+
+    /// <summary>One formatted log line and the level it was written at.</summary>
+    private sealed record LogLine(LogLevel Level, string Message);
+
+    /// <summary>Keeps the formatted log lines the host writes, so a test can read the keyless warning.</summary>
+    private sealed class CollectingLoggerProvider(List<LogLine> messages) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CollectingLogger(messages);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CollectingLogger(List<LogLine> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                messages.Add(new LogLine(logLevel, formatter(state, exception)));
+            }
+        }
+    }
 
     /// <summary>A migrator that touches no database: the unit tier hosts the API in Development without one.</summary>
     private sealed class NoMigrator : IMigrator

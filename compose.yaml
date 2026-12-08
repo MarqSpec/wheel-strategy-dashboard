@@ -2,7 +2,7 @@
 # Ports are published on 127.0.0.1 only - nothing here is reachable from the network you are on
 # (NFR-6; CONVENTIONS.md §12).
 #
-#   cp .env.example .env            # and set POSTGRES_PASSWORD and WHEEL_API_KEY
+#   cp .env.example .env            # and set POSTGRES_PASSWORD; WHEEL_API_KEY is optional (D-18)
 #   docker compose up --build
 #   docker compose --profile test build unit-tests
 
@@ -16,6 +16,7 @@ services:
       args:
         VERSION: 0.0.0-dev
     ports:
+      # 127.0.0.1 only. Publishing this port more widely while WHEEL_API_KEY is unset exposes a keyless API (D-18).
       - "127.0.0.1:5080:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
@@ -23,10 +24,15 @@ services:
       # Optional: empty means the synthetic market.
       Alpaca__KeyId: ${ALPACA_KEY_ID:-}
       Alpaca__SecretKey: ${ALPACA_SECRET_KEY:-}
-      # One Owner key from .env (D-15); the API refuses to start without a key, and never prints it.
-      ApiKeys__Keys__0__Name: owner
-      ApiKeys__Keys__0__Group: Owner
-      ApiKeys__Keys__0__Key: ${WHEEL_API_KEY:?set WHEEL_API_KEY in .env}
+      # Optional Owner key from .env (D-18). Unset, every slot is empty and the API serves without a key.
+      ApiKeys__Keys__0__Name: ${WHEEL_API_KEY:+owner}
+      ApiKeys__Keys__0__Group: ${WHEEL_API_KEY:+Owner}
+      ApiKeys__Keys__0__Key: ${WHEEL_API_KEY:-}
+      # Optional metrics:read key for a Prometheus scraper (D-24), which can read the same variable as a compose secret.
+      # Set it only beside WHEEL_API_KEY: alone it is the only key, and the API needs one.
+      ApiKeys__Keys__1__Name: ${WHEEL_METRICS_KEY:+prometheus}
+      ApiKeys__Keys__1__Permissions__0: ${WHEEL_METRICS_KEY:+metrics:read}
+      ApiKeys__Keys__1__Key: ${WHEEL_METRICS_KEY:-}
       # The dashboard calls the API straight from the browser (D-16): its origin, as either name opens it.
       Cors__AllowedOrigins__0: http://localhost:5173
       Cors__AllowedOrigins__1: http://127.0.0.1:5173

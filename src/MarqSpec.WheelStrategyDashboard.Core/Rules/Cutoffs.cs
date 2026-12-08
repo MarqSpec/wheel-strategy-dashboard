@@ -42,21 +42,22 @@ public sealed record Cutoffs
         ]);
     }
 
-    internal IEnumerable<string> Errors()
+    /// <summary>Every way the cutoffs are inconsistent, each keyed by its camelCase field (<c>stopLossMultiple</c>).</summary>
+    internal IEnumerable<(string Field, string Message)> Errors()
     {
         if (ProfitTakePercent <= 0m || ProfitTakePercent > 100m)
         {
-            yield return "The profit-take must be above 0% and at most 100% of max profit.";
+            yield return ("profitTakePercent", "The profit-take must be above 0% and at most 100% of max profit.");
         }
 
         if (RollAtDaysToExpiry < 0)
         {
-            yield return "The roll days to expiry cannot be negative.";
+            yield return ("rollAtDaysToExpiry", "The roll days to expiry cannot be negative.");
         }
 
         if (StopLossMultiple <= 0m)
         {
-            yield return "The stop-loss multiple must be above 0.";
+            yield return ("stopLossMultiple", "The stop-loss multiple must be above 0.");
         }
     }
 

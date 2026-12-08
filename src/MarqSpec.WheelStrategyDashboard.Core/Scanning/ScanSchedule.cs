@@ -1,39 +1,29 @@
 using MarqSpec.WheelStrategyDashboard.Core.Positions;
+using MarqSpec.WheelStrategyDashboard.Providers;
 
 namespace MarqSpec.WheelStrategyDashboard.Core.Scanning;
 
-// reference: REQUIREMENTS.md FR-4 (D-5);
+// reference: REQUIREMENTS.md FR-4 (D-5, D-29);
 /// <summary>
-/// When the scheduled scan runs: weekdays from the 09:30 open to the 16:00 close, New York time, on slots counted
-/// from the open. Exchange holidays are not known here, so a holiday is scanned like any weekday.
+/// When the scheduled scan runs: in each session of the provider's calendar, from its open to its close on the New York
+/// clock, on slots counted from the open. A day with no session (a weekend or holiday) has no slot, and a session
+/// that closes early has none after its close.
 /// </summary>
 public static class ScanSchedule
 {
-    private static readonly TimeSpan Open = new(9, 30, 0);
-    private static readonly TimeSpan Close = new(16, 0, 0);
-
-    /// <summary>Whether <paramref name="instant"/> falls in a session, the open and the close included.</summary>
-    public static bool IsOpen(DateTimeOffset instant)
-    {
-        var local = MarketDate.ToNewYork(instant);
-        return IsTradingDay(DateOnly.FromDateTime(local.DateTime)) && local.TimeOfDay >= Open && local.TimeOfDay <= Close;
-    }
-
-    /// <summary>The first slot at or after <paramref name="instant"/>, in UTC.</summary>
-    public static DateTimeOffset Next(DateTimeOffset instant, TimeSpan interval)
+    /// <summary>
+    /// The first slot at or after <paramref name="instant"/> in <paramref name="sessions"/>, in UTC; null when none of
+    /// them has a slot that late.
+    /// </summary>
+    public static DateTimeOffset? Next(DateTimeOffset instant, TimeSpan interval, IEnumerable<MarketSession> sessions)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
+        ArgumentNullException.ThrowIfNull(sessions);
 
-        var local = MarketDate.ToNewYork(instant);
-        var day = DateOnly.FromDateTime(local.DateTime);
-        for (var tries = 0; tries < 8; tries++, day = day.AddDays(1))
+        var today = MarketDate.Of(instant);
+        foreach (var session in sessions.Where(s => s.Date >= today).OrderBy(s => s.Date))
         {
-            if (!IsTradingDay(day))
-            {
-                continue;
-            }
-
-            var opens = MarketDate.AtNewYork(day, Open);
+            var opens = MarketDate.AtNewYork(session.Date, session.Open.ToTimeSpan());
             if (instant <= opens)
             {
                 return opens.ToUniversalTime();
@@ -41,14 +31,12 @@ public static class ScanSchedule
 
             var slots = Math.Ceiling((instant - opens).Ticks / (double)interval.Ticks);
             var slot = opens + TimeSpan.FromTicks((long)slots * interval.Ticks);
-            if (slot <= MarketDate.AtNewYork(day, Close))
+            if (slot <= MarketDate.AtNewYork(session.Date, session.Close.ToTimeSpan()))
             {
                 return slot.ToUniversalTime();
             }
         }
 
-        throw new InvalidOperationException("No session falls within a week.");
+        return null;
     }
-
-    private static bool IsTradingDay(DateOnly day) => day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
 }

@@ -79,6 +79,67 @@ public class ScanFilterDocumentTests
         parsed.Errors[field].Should().NotBeEmpty();
     }
 
+    // A field name may escape a lone surrogate, which parses as JSON but is not text: the document is refused under
+    // `body`, never thrown out of Parse as a 500. A lone surrogate in a value lands on its field's type check.
+    [Theory]
+    [InlineData("""{"\uD800":1,"version":1,"cash":5000}""")]
+    [InlineData("""{"version":1,"cash":5000,"\uDC00":1}""")]
+    [InlineData("""{"version":1,"cash":5000,"entry":{"\uDBFF":1}}""")]
+    [InlineData("""{"version":1,"cash":5000,"x\uD800y":1}""")]
+    [InlineData("""{"version":1,"cash":5000,"\uDE00\uD83D":1}""")]
+    public void Parse_ShouldRefuseTheBody_WhenAFieldNameEscapesALoneSurrogate(string json)
+    {
+        var parsed = Parse(json);
+
+        parsed.Filter.Should().BeNull();
+        parsed.Errors.Should().ContainSingle().Which.Key.Should().Be("body");
+        parsed.Errors["body"].Should().Equal("The body holds a lone surrogate (\\uD800 to \\uDFFF with no pair), which is not text.");
+    }
+
+    [Fact]
+    public void Parse_ShouldRefuseTheBody_WhenTheTextItselfHoldsALoneSurrogate()
+    {
+        var parsed = Parse("{\"version\":1,\"cash\":5000,\"x\":\"\uD800\"}");
+
+        parsed.Filter.Should().BeNull();
+        parsed.Errors.Should().ContainSingle().Which.Key.Should().Be("body");
+    }
+
+    [Fact]
+    public void Parse_ShouldNameTheField_WhenAPairedSurrogateNamesAnUnknownOne_OrAValueHoldsALoneOne()
+    {
+        Parse("""{"version":1,"cash":5000,"\uD83D\uDE00":1}""").Errors.Should().ContainKey("\U0001F600");
+        Parse("""{"version":1,"cash":"\uD800"}""").Errors.Should().ContainKey("cash");
+    }
+
+    // One leading byte-order mark is ignored, as the HTTP route does, so the document reads the same either way; any
+    // other U+FEFF is not part of a JSON document (D-25). 
+    [Fact]
+    public void Parse_ShouldIgnoreOneLeadingByteOrderMark_AndReadTheDocumentAsWithoutIt()
+    {
+        var plain = Parse("""{"version":1,"cash":5000,"maxSharePrice":80}""");
+
+        var marked = Parse("\uFEFF" + """{"version":1,"cash":5000,"maxSharePrice":80}""");
+
+        marked.Errors.Should().BeEmpty();
+        marked.Filter.Should().Be(plain.Filter).And.NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("\uFEFF\uFEFF{\"version\":1,\"cash\":5000}", "The body is not valid JSON.")]
+    [InlineData(" \uFEFF{\"version\":1,\"cash\":5000}", "The body is not valid JSON.")]
+    [InlineData("{\"version\":1,\"cash\":5000}\uFEFF", "The body is not valid JSON.")]
+    [InlineData("\uFEFF", "The body must be a ScanFilter JSON document.")]
+    [InlineData("\uFEFF  ", "The body must be a ScanFilter JSON document.")]
+    public void Parse_ShouldRefuseTheBody_WhenAByteOrderMarkIsAnywhereButFirstOrIsAllThereIs(string json, string message)
+    {
+        var parsed = Parse(json);
+
+        parsed.Filter.Should().BeNull();
+        parsed.Errors.Should().ContainSingle().Which.Key.Should().Be("body");
+        parsed.Errors["body"].Should().Equal(message);
+    }
+
     [Fact]
     public void Parse_ShouldRefuseAnOverrideThatContradictsTheRuleSet_OnlyWhenTheRulesAreMerged()
     {

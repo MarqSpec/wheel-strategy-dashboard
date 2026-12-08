@@ -209,6 +209,28 @@ public class BacktestRoutesTests(BacktestServerFixture fixture) : IClassFixture<
         Refused(await JsonAsync(response)).Should().Equal("body");
     }
 
+    // One leading byte-order mark is ignored and the body is read as UTF-8 only: with one mark the request parses (and is
+    // refused only for its `to`, so nothing runs), with two it does not, and a UTF-16 mark does not switch the
+    // encoding (D-25). 
+    [Theory]
+    [InlineData("utf-8", 1, "to")]
+    [InlineData("utf-8", 2, "body")]
+    [InlineData("utf-16", 1, "body")]
+    public async Task StartBacktest_ShouldIgnoreOneLeadingByteOrderMark_AndReadOnlyUtf8(string encoding, int marks, string refusedField)
+    {
+        var text = new string('\uFEFF', marks) + """{"tickers":["WHLX"],"from":"2026-01-02","to":"2099-01-02","startingCash":100000}""";
+        var bytes = encoding == "utf-8" ? Encoding.UTF8.GetBytes(text) : Encoding.Unicode.GetBytes(text);
+        using var client = new HttpClient { BaseAddress = fixture.Server.BaseAddress };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/backtest/runs") { Content = new ByteArrayContent(bytes) };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.Add("X-Api-Key", fixture.RunnerKey);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        Refused(await JsonAsync(response)).Should().Equal(refusedField);
+    }
+
     [Fact]
     public async Task StartBacktest_ShouldRefuseTheBody_WhenItIsOver16KiB()
     {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { request } from "./client.ts";
+import { request, type Call } from "./client.ts";
 
 // The Scanner routes (INTERFACES.md): the shapes the API answers, parsed at the boundary, and the
 // ScanFilter document the tab sends (D-7). Nothing here places an order (D-8).
@@ -123,8 +123,15 @@ export const ScanRun = z.object({
 export type ScanRun = z.infer<typeof ScanRun>;
 
 const ScanSchedule = z.object({
+  /** Whether the scheduled scan is configured on (`Scanner__ScheduleEnabled`); off, nothing pauses or resumes it. */
   enabled: z.boolean(),
   intervalMinutes: z.number(),
+  /** Whether it was paused; kept across restarts (FR-4, D-29). */
+  paused: z.boolean(),
+  /** The filter it repeats, as pinned; a scan on demand never changes it. Null until one is pinned (D-29). */
+  filter: ScanFilter.nullable(),
+  filterPinnedAt: z.string().nullable(),
+  /** Null when it is off or paused, no filter is pinned, or the market calendar could not be read. */
   nextRunAt: z.string().nullable(),
   running: z.boolean(),
 });
@@ -134,13 +141,13 @@ const RuleSets = z.array(z.object({ id: z.number(), name: z.string(), rules: z.o
 export type RuleSetChoice = z.infer<typeof RuleSets>[number];
 
 /** The newest scan that has ended; the API answers 404 before the first one. */
-export function latestScan(signal?: AbortSignal): Promise<ScanRun> {
-  return request("GET", "/api/scanner/runs/latest", ScanRun, undefined, signal);
+export function latestScan(call?: Call): Promise<ScanRun> {
+  return request("GET", "/api/scanner/runs/latest", ScanRun, undefined, call);
 }
 
 /** One scan, running or not. */
-export function getScan(runId: number, signal?: AbortSignal): Promise<ScanRun> {
-  return request("GET", `/api/scanner/runs/${runId}`, ScanRun, undefined, signal);
+export function getScan(runId: number, call?: Call): Promise<ScanRun> {
+  return request("GET", `/api/scanner/runs/${runId}`, ScanRun, undefined, call);
 }
 
 /** Starts a scan with the filter; the answer is the run, still running. A scan already running is a Conflict. */
@@ -148,12 +155,28 @@ export function startScan(filter: ScanFilter): Promise<ScanRun> {
   return request("POST", "/api/scanner/runs", ScanRun, filter);
 }
 
-/** Whether the scheduled scan is on, when it runs next and whether a scan is running now. */
-export function scanSchedule(signal?: AbortSignal): Promise<ScanSchedule> {
-  return request("GET", "/api/scanner/schedule", ScanSchedule, undefined, signal);
+/** Whether the scheduled scan is on or paused, the filter it repeats, when it runs next and whether a scan is running. */
+export function scanSchedule(call?: Call): Promise<ScanSchedule> {
+  return request("GET", "/api/scanner/schedule", ScanSchedule, undefined, call);
+}
+
+
+/** Pins the filter the scheduled scan repeats (D-29); it starts no scan. The answer is the schedule. */
+export function pinScheduleFilter(filter: ScanFilter): Promise<ScanSchedule> {
+  return request("PUT", "/api/scanner/schedule/filter", ScanSchedule, filter);
+}
+
+/** Pauses the scheduled scan until it is resumed; a scan on demand runs either way. The answer is the schedule. */
+export function pauseSchedule(): Promise<ScanSchedule> {
+  return request("POST", "/api/scanner/schedule/pause", ScanSchedule);
+}
+
+/** Resumes the scheduled scan from its next slot. The answer is the schedule. */
+export function resumeSchedule(): Promise<ScanSchedule> {
+  return request("POST", "/api/scanner/schedule/resume", ScanSchedule);
 }
 
 /** The saved rule sets; the route needs `positions:read`. */
-export function listRuleSets(signal?: AbortSignal): Promise<RuleSetChoice[]> {
-  return request("GET", "/api/rules/", RuleSets, undefined, signal);
+export function listRuleSets(call?: Call): Promise<RuleSetChoice[]> {
+  return request("GET", "/api/rules/", RuleSets, undefined, call);
 }

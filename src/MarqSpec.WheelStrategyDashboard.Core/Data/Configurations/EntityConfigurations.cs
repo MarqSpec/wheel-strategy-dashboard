@@ -23,12 +23,21 @@ internal static class ColumnExtensions
 
 internal sealed class SavedRuleSetConfiguration : IEntityTypeConfiguration<SavedRuleSet>
 {
+    /// <summary>The sequence a new rule set's <see cref="SavedRuleSet.SetId"/> is drawn from.</summary>
+    public const string SetIdSequence = "SavedRuleSetSetId";
+
+    public const int NameLength = 100;
+
     public void Configure(EntityTypeBuilder<SavedRuleSet> builder)
     {
-        builder.ToTable("SavedRuleSet");
+        builder.ToTable("SavedRuleSet", t => t.HasCheckConstraint("CK_SavedRuleSet_Version", "\"Version\" >= 1"));
         builder.HasKey(r => r.Id);
-        builder.Property(r => r.Name).HasMaxLength(100).IsRequired();
-        builder.HasIndex(r => r.Name).IsUnique();
+        builder.Property(r => r.Name).HasMaxLength(NameLength).IsRequired();
+        builder.HasIndex(r => r.Name);
+
+        // D-30: each edit saves the next version of a set; the unique pair refuses two edits of one version.
+        builder.Property(r => r.SetId).HasDefaultValueSql($"nextval('\"{SetIdSequence}\"')");
+        builder.HasIndex(r => new { r.SetId, r.Version }).IsUnique();
 
         // D-11: the domain RuleSet is stored as it is, one column per rule, in this row.
         builder.ComplexProperty(r => r.Rules, rules =>
@@ -72,6 +81,17 @@ internal sealed class ScanRunConfiguration : IEntityTypeConfiguration<ScanRun>
         builder.HasOne(r => r.SavedRuleSet).WithMany().HasForeignKey(r => r.SavedRuleSetId).OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(r => r.Candidates).WithOne(c => c.ScanRun).HasForeignKey(c => c.ScanRunId)
             .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class ScanScheduleStateConfiguration : IEntityTypeConfiguration<ScanScheduleState>
+{
+    public void Configure(EntityTypeBuilder<ScanScheduleState> builder)
+    {
+        builder.ToTable("ScanScheduleState", t => t.HasCheckConstraint("CK_ScanScheduleState_OneRow", "\"Id\" = 1"));
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.Id).ValueGeneratedNever();
+        builder.Property(s => s.FilterJson).HasColumnType("jsonb");
     }
 }
 
@@ -195,7 +215,8 @@ internal sealed class BacktestUnderlyingBarConfiguration : IEntityTypeConfigurat
         builder.ToTable("BacktestUnderlyingBar");
         builder.HasKey(b => b.Id);
         builder.Property(b => b.Underlying).IsTicker();
-        builder.HasIndex(b => new { b.Underlying, b.Date }).IsUnique();
+        builder.Property(b => b.Feed).HasMaxLength(32);
+        builder.HasIndex(b => new { b.Underlying, b.Date, b.Feed }).IsUnique();
     }
 }
 
@@ -206,7 +227,8 @@ internal sealed class BacktestOptionBarConfiguration : IEntityTypeConfiguration<
         builder.ToTable("BacktestOptionBar");
         builder.HasKey(b => b.Id);
         builder.Property(b => b.Underlying).IsTicker();
-        builder.HasIndex(b => new { b.Underlying, b.Expiry, b.Right, b.Strike, b.Date }).IsUnique();
+        builder.Property(b => b.Feed).HasMaxLength(32);
+        builder.HasIndex(b => new { b.Underlying, b.Expiry, b.Right, b.Strike, b.Date, b.Feed }).IsUnique();
         builder.HasIndex(b => new { b.Underlying, b.Date });
     }
 }
@@ -218,7 +240,8 @@ internal sealed class BacktestDividendConfiguration : IEntityTypeConfiguration<B
         builder.ToTable("BacktestDividend");
         builder.HasKey(d => d.Id);
         builder.Property(d => d.Underlying).IsTicker();
-        builder.HasIndex(d => new { d.Underlying, d.ExDate }).IsUnique();
+        builder.Property(d => d.Feed).HasMaxLength(32);
+        builder.HasIndex(d => new { d.Underlying, d.ExDate, d.Feed }).IsUnique();
     }
 }
 
@@ -229,6 +252,10 @@ internal sealed class BacktestDataLoadConfiguration : IEntityTypeConfiguration<B
         builder.ToTable("BacktestDataLoad");
         builder.HasKey(l => l.Id);
         builder.Property(l => l.Underlying).IsTicker();
-        builder.HasIndex(l => new { l.Underlying, l.FirstDate });
+        builder.Property(l => l.Feed).HasMaxLength(32);
+        // A sessions-only load has no rate; NULLS NOT DISTINCT keeps it unique too.
+        builder.HasIndex(l => new { l.Underlying, l.Feed, l.FirstDate, l.LastDate, l.MaxDaysToExpiry, l.StrikeBandPercent, l.RiskFreeRate })
+            .IsUnique()
+            .AreNullsDistinct(false);
     }
 }

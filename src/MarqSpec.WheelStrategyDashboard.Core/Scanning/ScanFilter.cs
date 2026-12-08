@@ -71,5 +71,5 @@ public sealed record EntryOverrides
     }
 
     /// <summary>Every way the merged rules are inconsistent, as a sentence each; empty when they are valid.</summary>
-    public IReadOnlyList<string> Validate(EntryRules rules) => [.. ApplyTo(rules).Errors()];
+    public IReadOnlyList<string> Validate(EntryRules rules) => [.. ApplyTo(rules).Errors().Select(e => e.Message)];
 }

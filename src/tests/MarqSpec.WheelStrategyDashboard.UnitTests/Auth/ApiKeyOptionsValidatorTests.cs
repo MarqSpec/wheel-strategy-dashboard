@@ -2,7 +2,8 @@ using MarqSpec.WheelStrategyDashboard.Api.Auth;
 
 namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 
-// With no usable key the API refuses to start (NFR-1); no failure message may carry a key (NFR-2).
+// With no configured key the API serves without one (D-18). A configured key is still checked, and no failure
+// message may carry a key (NFR-2).
 public class ApiKeyOptionsValidatorTests
 {
     private const string OwnerKey = "synthetic-owner-key-0123456789abcdef0123";
@@ -33,12 +34,34 @@ public class ApiKeyOptionsValidatorTests
     }
 
     [Fact]
-    public void Validate_ShouldFail_WhenNoKeyIsConfigured()
+    public void Validate_ShouldSucceed_WhenNoKeyIsConfigured()
     {
         var result = Sut.Validate(null, Options());
 
-        result.Failed.Should().BeTrue();
-        result.FailureMessage.Should().Contain("no API key is configured");
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Validate_ShouldSucceed_WhenTheOnlyEntryIsAnEmptyComposeSlot()
+    {
+        var result = Sut.Validate(null, Options(new ApiKeyEntry()));
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    // compose.yaml's metrics slot, with WHEEL_API_KEY set and WHEEL_METRICS_KEY empty, binds a second entry whose
+    // name and key are empty and whose one permission is an empty string. It must be skipped, not refused.
+    [Fact]
+    public void Validate_ShouldSucceed_WhenAnEmptyComposeSlotWithABlankPermissionSitsBesideAnOwnerKey()
+    {
+        var options = Options(
+            Entry(group: "Owner"),
+            new ApiKeyEntry { Name = "", Key = "", Permissions = [""] });
+
+        var result = Sut.Validate(null, options);
+
+        result.Succeeded.Should().BeTrue();
+        options.ConfiguredKeys().Should().ContainSingle().Which.Name.Should().Be("owner");
     }
 
     [Theory]

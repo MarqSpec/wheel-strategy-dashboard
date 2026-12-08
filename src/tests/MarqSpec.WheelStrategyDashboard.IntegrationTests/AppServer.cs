@@ -87,7 +87,10 @@ public sealed class AppServer : IAsyncDisposable
         return server;
     }
 
-    /// <summary>Waits until <c>GET /metrics</c> answers 200; throws with the output if the process exits first.</summary>
+    /// <summary>
+    /// Waits until <c>GET /metrics</c> answers: 200 from a keyless API (D-18), 401 from one with a key configured,
+    /// since the probe presents none (D-24). Throws with the output if the process exits first.
+    /// </summary>
     public async Task WaitUntilReadyAsync()
     {
         using var client = new HttpClient { BaseAddress = BaseAddress, Timeout = TimeSpan.FromSeconds(5) };
@@ -102,7 +105,7 @@ public sealed class AppServer : IAsyncDisposable
             try
             {
                 using var response = await client.GetAsync(new Uri("/metrics", UriKind.Relative));
-                if (response.StatusCode == HttpStatusCode.OK)
+                if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Unauthorized)
                 {
                     return;
                 }

@@ -9,10 +9,10 @@ keeping its records in Postgres 17. **Nothing in it can place, change or cancel 
 investor trades at their own broker.
 
 > [!NOTE]
-> **What is built.** The Scanner, Positions, History and Backtest tabs and the API routes behind them, API-key
+> **What is built.** The Scanner, Positions, History, Backtest and Rules tabs and the API routes behind them, API-key
 > authentication, the Alpaca and synthetic market-data providers, the data model, and the Wheel math with its one
-> shared rule model, all tested. Rule sets can be listed but not yet created or changed through the API; what else
-> is still partial is in [`REQUIREMENTS.md`](REQUIREMENTS.md) §4.
+> shared rule model, all tested. A rule set is created, edited (each edit a new version) and archived on the Rules
+> tab; what is still partial is in [`REQUIREMENTS.md`](REQUIREMENTS.md) §4.
 
 ## At a glance
 
@@ -93,12 +93,12 @@ follow.
 **With Docker**, the same images that ship:
 
 ```bash
-cp .env.example .env                            # then set POSTGRES_PASSWORD and WHEEL_API_KEY; compose refuses to start without them
+cp .env.example .env                            # then set POSTGRES_PASSWORD; compose refuses to start without it. WHEEL_API_KEY is optional (D-18)
 docker compose up --build                       # the API, the dashboard and Postgres 17, on 127.0.0.1
 docker compose --profile test build unit-tests  # the unit tests, inside the image build
 ```
 
-The API is on `http://localhost:5080` and the dashboard on `http://localhost:5173`. Generate the API key with
+The API is on `http://localhost:5080` and the dashboard on `http://localhost:5173`. Positions is the first tab and the default view, so opening the dashboard lands on Positions (`/positions`). The window title is Wheel Strategy Dashboard. Generate the API key with
 `openssl rand -hex 32` (at least 32 characters). `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY` are optional: unset, the API
 runs on the synthetic market and nothing leaves the machine.
 
@@ -111,7 +111,7 @@ dotnet test src/tests/*.UnitTests
 dotnet test src/tests/*.IntegrationTests   # needs Postgres; starts the API itself, with keys of its own
 ```
 
-To run the API on its own, give it a key first; it refuses to start without one:
+To run the API on its own, a key is optional. With none configured it serves without one (D-18). With one configured, present it:
 
 ```bash
 export ApiKeys__Keys__0__Name=owner ApiKeys__Keys__0__Group=Owner
@@ -141,7 +141,7 @@ bash scripts/check-versions.sh    # every project carries the one version
 
 Every route needs an API key in the `X-Api-Key` header holding the route's permission
 ([`REQUIREMENTS.md`](REQUIREMENTS.md) §2, D-15): no key or an unknown one is 401, a key without the permission 403.
-Only `/metrics` answers without one. Keys come from the environment (`ApiKeys__Keys__<n>__*`,
+`/metrics` is no exception: it needs a key holding `metrics:read` (D-24), which Prometheus reads from a file. Keys come from the environment (`ApiKeys__Keys__<n>__*`,
 [`DEPLOYMENT.md`](DEPLOYMENT.md) §3), are held in memory only as hashes, and are never printed or logged.
 
 ## Market data

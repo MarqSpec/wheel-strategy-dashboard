@@ -4,6 +4,7 @@ using MarqSpec.WheelStrategyDashboard.Api.Backtest;
 using MarqSpec.WheelStrategyDashboard.Api.Cors;
 using MarqSpec.WheelStrategyDashboard.Api.History;
 using MarqSpec.WheelStrategyDashboard.Api.Positions;
+using MarqSpec.WheelStrategyDashboard.Api.Rules;
 using MarqSpec.WheelStrategyDashboard.Api.Scanner;
 using MarqSpec.WheelStrategyDashboard.Core.Data;
 using MarqSpec.WheelStrategyDashboard.Providers;
@@ -13,6 +14,27 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// A keyless API never answers every Host. Development defaults to loopback plus the Prometheus hosts, including
+// when the environment name is not exactly "Development" and appsettings.Development.json is skipped on Linux.
+// Outside Development, a keyless start with AllowedHosts unset, "*", or a list that names no host (";") is refused
+// (D-18, T-12, T-14).
+var configuredKeys = new ApiKeyOptions();
+builder.Configuration.GetSection(ApiKeyOptions.SectionName).Bind(configuredKeys);
+if (!ApiKeyOptions.KeyIsRequired(configuredKeys))
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        builder.WebHost.UseSetting("AllowedHosts", DevelopmentHosts.Allowed);
+    }
+    else if (DevelopmentHosts.IsWildcard(builder.Configuration["AllowedHosts"]))
+    {
+        throw new InvalidOperationException(
+            "The API is keyless outside Development and AllowedHosts is '*', unset or names no host. "
+            + "Set AllowedHosts to an explicit list with no '*', or configure an API key. "
+            + "A keyless API must not answer every Host.");
+    }
+}
 
 // Postgres connection from the environment (Database__ConnectionString); the EF Core context consumes it.
 builder.Services.AddOptions<DatabaseOptions>()
@@ -35,10 +57,15 @@ builder.Services.AddHostedService<ScanRetentionJob>();
 builder.Services.AddMarketData(builder.Configuration);
 // API keys with per-key permissions from the environment; every endpoint needs a key unless it says otherwise.
 builder.Services.AddApiKeyAuth(builder.Configuration);
+builder.Services.AddSingleton<KeylessWriteGuard>();
 // The dashboard calls the API from its own origin (D-16); Cors__AllowedOrigins__N names the origins allowed.
 builder.Services.AddDashboardCors(builder.Configuration);
+// Every timestamp a route writes is ISO 8601 UTC ending in Z; dates stay yyyy-MM-dd, and reading takes any offset.
+builder.Services.AddUtcTimestamps();
 // Positions (UC-2): Wheel cycles and the legs recorded by hand, with their cutoffs against the latest prices.
 builder.Services.AddPositionsApi();
+// Rule sets (FR-26): saved in versions behind rules:write, archived never deleted (D-30).
+builder.Services.AddRulesApi();
 // Scanner (UC-1): scans on demand and every 15 minutes in market hours, each run and candidate stored (D-5, D-6).
 builder.Services.AddScannerApi(builder.Configuration);
 // History (UC-3): the accuracy measures, from the stored scans and cycles and each expired put's path, read hourly.
@@ -67,10 +94,18 @@ var app = builder.Build();
 // Configuration is validated before the host starts, in every environment. app.Run() disposes the host when
 // start fails, and the in-process test host reads that failure from the same host, so a refusal raised inside
 // Run is sometimes ObjectDisposedException instead of the validation error.
-// In Development this is also before the migration (D-9): with no usable API key (D-15), or an invalid
-// market-data setting, the API stops here rather than migrating first.
+// In Development this is also before the migration (D-9): an invalid key entry, or an invalid market-data
+// setting, stops the API here rather than migrating first. No key at all does not: the API then serves
+// without one (D-18).
 // reference: ARCHITECTURE.md D-9
 app.Services.GetRequiredService<IStartupValidator>().Validate();
+
+var keyOptions = app.Services.GetRequiredService<IOptions<ApiKeyOptions>>().Value;
+if (!ApiKeyOptions.KeyIsRequired(keyOptions))
+{
+    // DOTNET_ENVIRONMENT names the environment when both it and ASPNETCORE_ENVIRONMENT are set.
+    KeylessWriteGuard.LogKeyless(app.Logger, app.Environment);
+}
 
 // D-9: migrations are applied at start-up in Development only.
 if (app.Environment.IsDevelopment())
@@ -92,6 +127,8 @@ app.UseHttpsRedirection();
 // CORS before authentication: a browser preflight carries no key (D-16).
 app.UseDashboardCors();
 
+app.UseMiddleware<KeylessWriteGuard>();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -99,12 +136,15 @@ app.MapScanner();
 
 app.MapPositions();
 
+app.MapRules();
+
 app.MapHistory();
 
 app.MapBacktest();
 
-// Anonymous on purpose (D-15): Prometheus holds no key, and the metrics carry bounded labels only (NFR-7).
-app.MapPrometheusScrapingEndpoint().AllowAnonymous();
+// A key holding metrics:read, like every other route (NFR-1, D-24); Prometheus reads its key from a file. With no
+// key configured the API is keyless (D-18) and /metrics answers without one, as every route does.
+app.MapPrometheusScrapingEndpoint().RequirePermission(ApiPermission.MetricsRead);
 
 app.Run();
 

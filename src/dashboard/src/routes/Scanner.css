@@ -1,86 +1,207 @@
-/* Layout for the Scanner tab, following the scanner wireframe. */
+/* Layout for the Scanner tab, following the approved scanner design (D-23): the run line with its chips, the
+   KPI strip, the filter on one row, and the table beside the selected ticker's inputs. Every colour is a theme
+   variable, so Wireframe and Terminal both draw it. */
 
 .scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 24px 32px;
   text-align: left;
-  padding: 16px 24px;
-}
-
-.scanner .badge {
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  color: var(--accent);
-  padding: 0 6px;
-  font-size: 0.8em;
 }
 
 .scanner .note,
 .scanner .run-line {
   font-size: 0.85em;
+  color: var(--ink-muted);
 }
 
-.scanner .partial strong {
-  color: var(--accent);
+.scanner .run-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
 }
 
+.scanner .run-status {
+  font-size: 0.85em;
+}
+
+/* The filter: cash, price range, rule set and Scan on one row; the entry rules under a disclosure. */
 .scanner .scan-filter {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 12px 14px;
 }
 
+.scanner .scan-filter .filter-row,
 .scanner .scan-filter .fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 4px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
   border: 0;
   padding: 0;
-  margin: 8px 0;
-}
-
-.scanner .scan-filter legend {
-  font-size: 0.85em;
-  padding: 0;
+  margin: 0;
+  min-width: 0;
 }
 
 .scanner .scan-filter .field {
   display: grid;
   gap: 2px;
   margin: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.scanner .scan-filter .field label {
+  white-space: nowrap;
+}
+
+.scanner .scan-filter input,
+.scanner .scan-filter select {
+  width: 8.5em;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.scanner .scan-filter select {
+  width: 12em;
+}
+
+.scanner .scan-filter .actions {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.scanner .scan-filter button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.scanner .scan-filter button.primary {
+  padding: 4px 20px;
+  border-color: var(--highlight);
+  background: var(--highlight);
+  color: var(--on-highlight);
+  font-weight: 600;
+}
+
+.scanner .entry-rules summary {
+  cursor: pointer;
+  font-size: 0.85em;
+  color: var(--ink-muted);
+}
+
+.scanner .entry-rules[open] summary {
+  margin-bottom: 8px;
+}
+
+.scanner .entry-rules .note {
+  margin-bottom: 8px;
 }
 
 .scanner .field-error,
 .scanner [role="alert"] {
-  color: #c62828;
+  color: var(--danger);
   font-size: 0.85em;
 }
 
-.scanner .actions button {
-  margin-right: 8px;
+/* The table beside the selected ticker's inputs; the panel stacks under the table below 760 px. */
+.scanner .results-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.scanner .results {
+  flex: 999 1 640px;
+  min-width: 0;
+}
+
+.scanner .inputs-panel {
+  flex: 1 1 300px;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 759px) {
+  .scanner {
+    padding: 12px;
+  }
+
+  .scanner .results-layout {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .scanner .inputs-panel {
+    max-width: none;
+  }
+}
+
+.scanner .table-wrap {
+  overflow-x: auto;
 }
 
 .scanner table.candidates {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.85em;
+  font-size: 12px;
 }
 
 .scanner .candidates caption {
   text-align: left;
   font-size: 0.85em;
+  color: var(--ink-muted);
   padding: 4px 0;
 }
 
 .scanner .candidates th,
 .scanner .candidates td {
-  border-bottom: 1px solid var(--border);
-  padding: 4px 8px;
-  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+  padding: 3px 8px;
+  text-align: right;
   white-space: nowrap;
+  vertical-align: middle;
+}
+
+.scanner .candidates th:first-child,
+.scanner .candidates td:first-child,
+.scanner .candidates th[scope="row"] {
+  text-align: left;
+}
+
+/* The selected row: a filled band and a mark on its leading edge. */
+.scanner .candidates tr.is-selected {
+  background: var(--fill-strong);
+}
+
+.scanner .candidates tr.is-selected th[scope="row"] {
+  box-shadow: inset 3px 0 0 var(--highlight);
 }
 
 .scanner .candidates button.sort,
-.scanner .candidates button.score-value {
+.scanner .candidates button.score-value,
+.scanner .candidates button.ticker-select {
   background: none;
   border: 0;
   padding: 0;
@@ -89,8 +210,38 @@
   cursor: pointer;
 }
 
+.scanner .candidates button.ticker-select {
+  font-weight: 600;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.scanner .candidates button.ticker-select[aria-pressed="true"] {
+  text-decoration: none;
+}
+
 .scanner .candidates button.score-value {
   border-bottom: 1px dotted currentColor;
+}
+
+/* The annualized return's bar, scaled to the highest return in the run. */
+.scanner .return-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scanner .return-bar {
+  display: inline-block;
+  width: 64px;
+  height: 8px;
+  background: var(--line-soft);
+}
+
+.scanner .return-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--highlight);
 }
 
 .scanner .score {
@@ -103,25 +254,31 @@
   top: 1.6em;
   right: 0;
   min-width: 280px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 12px;
+  max-width: 360px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 2px 2px 0 var(--line);
+  padding: 8px 10px;
   white-space: normal;
+  text-align: start;
 }
 
-.scanner .score-inputs dl {
+.scanner .score-inputs dl,
+.scanner .inputs-list {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: max-content 1fr;
   gap: 2px 12px;
   margin: 4px 0 0;
 }
 
-.scanner .score-inputs dl div {
+.scanner .score-inputs dl div,
+.scanner .inputs-list div {
   display: contents;
 }
 
-.scanner .score-inputs dd {
+.scanner .score-inputs dd,
+.scanner .inputs-list dd {
   margin: 0;
 }
 
@@ -131,8 +288,10 @@
 }
 
 .scanner .liquidity {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
 }
 
 .scanner .liquidity-line {
@@ -147,9 +306,96 @@
   color: var(--text);
 }
 
+/* The selected ticker's inputs. */
+.scanner .inputs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scanner .inputs-head h2 {
+  margin: 0;
+}
+
+.scanner .inputs-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink-muted);
+}
+
+.scanner .inputs-value {
+  font: 600 26px/1 var(--mono);
+  color: var(--highlight);
+}
+
+.scanner .inputs-closes {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scanner .inputs-closes .sparkline,
+.scanner .inputs-closes svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  color: var(--highlight);
+}
+
+.scanner .inputs-closes figcaption,
+.scanner .inputs-series-title {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.scanner .inputs-list {
+  font-size: 12px;
+}
+
+.scanner .inputs-list dt {
+  color: var(--ink-muted);
+}
+
+.scanner .inputs-series {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scanner .inputs-series-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+}
+
+.scanner .inputs-series-cell svg {
+  width: 100%;
+  height: auto;
+}
+
+.scanner .inputs-series-last {
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.scanner .panel {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 12px 14px;
+}
+
 .scanner .empty,
 .scanner .error {
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  padding: 12px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  padding: 12px 14px;
 }

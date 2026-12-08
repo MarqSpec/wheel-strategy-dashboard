@@ -31,6 +31,9 @@ public sealed partial class BacktestService(
     /// <summary>The largest cash budget a run accepts.</summary>
     public const decimal MaxStartingCash = 100_000_000m;
 
+    /// <summary>Why a run the caller cancelled stopped.</summary>
+    public const string CancelledReason = "The run was cancelled before it finished.";
+
     /// <summary>The most runs <see cref="ListAsync"/> returns.</summary>
     public const int MaxList = 100;
 
@@ -94,10 +97,10 @@ public sealed partial class BacktestService(
 
         if (request.RuleSetId is { } id)
         {
-            var saved = await db.SavedRuleSets.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
-            if (saved is null)
+            var choice = await db.SavedRuleSets.AsNoTracking().ForNewWorkAsync(id, cancellationToken);
+            if (choice.RuleSet is not { } saved)
             {
-                errors["ruleSetId"] = ["No saved rule set has that id."];
+                errors["ruleSetId"] = [choice.Error ?? SavedRuleSetQueries.Unknown];
             }
             else if (saved.Rules.Entry.MaxDaysToExpiry > BacktestDataLoader.MaxDaysToExpiryLimit)
             {
@@ -112,8 +115,10 @@ public sealed partial class BacktestService(
     public async Task<BacktestRun> StartAsync(BacktestRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // D-30: the run takes the newest version of the set named; ValidateAsync has refused an archived one.
         var ruleSet = request.RuleSetId is { } id
-            ? await db.SavedRuleSets.SingleAsync(r => r.Id == id, cancellationToken)
+            ? (await db.SavedRuleSets.ForNewWorkAsync(id, cancellationToken, allowArchived: true)).RuleSet
+                ?? throw new InvalidOperationException(SavedRuleSetQueries.Unknown)
             : await DefaultRuleSet.FindOrAddAsync(db, clock, cancellationToken);
         var fill = request.ToFillModel();
         var run = new BacktestRun
@@ -142,8 +147,12 @@ public sealed partial class BacktestService(
     /// Runs a stored run to its end and stores the result: <see cref="RunStatus.Complete"/>, or
     /// <see cref="RunStatus.Cancelled"/> when <paramref name="cancellationToken"/> stops it, or
     /// <see cref="RunStatus.Failed"/> when the provider fails, each with its reason. A stopped run keeps no partial result.
+    /// <paramref name="saving"/> is called after the run's last look at <paramref name="cancellationToken"/> and before
+    /// it stores how it ended, complete or failed; from then on the token no longer stops it. It may throw
+    /// <see cref="OperationCanceledException"/> to say a cancel got in first: the run is then stored cancelled.
     /// </summary>
-    public async Task<BacktestRun> RunAsync(long runId, IProgress<BacktestProgress>? progress, CancellationToken cancellationToken)
+    public async Task<BacktestRun> RunAsync(long runId, IProgress<BacktestProgress>? progress, CancellationToken cancellationToken,
+        Action? saving = null)
     {
         var run = await db.BacktestRuns.SingleAsync(r => r.Id == runId, CancellationToken.None);
         var rules = JsonSerializer.Deserialize<RuleSet>(run.RulesJson, Json)!;
@@ -152,29 +161,44 @@ public sealed partial class BacktestService(
         try
         {
             var freshness = new List<DataFreshness>();
+            var histories = new List<BacktestHistory>();
             for (var i = 0; i < run.Tickers.Count; i++)
             {
                 progress?.Report(new BacktestProgress(BacktestStep.Loading, i, run.Tickers.Count));
                 var loaded = await loader.LoadAsync([run.Tickers[i]], run.FromDate, run.ToDate, rules.Entry.MaxDaysToExpiry,
                     data, cancellationToken);
                 freshness.Add(loaded.Freshness);
+                histories.AddRange(loaded.Histories);
             }
 
             progress?.Report(new BacktestProgress(BacktestStep.Simulating, run.Tickers.Count, run.Tickers.Count));
-            var market = await MarketAsync(run, rules.Entry.MaxDaysToExpiry, data, cancellationToken);
+            var market = Market(histories);
             var result = BacktestEngine.Run(
                 new BacktestInputs(run.Tickers, run.FromDate, run.ToDate, run.StartingCash, rules, fill, data.SpreadPercent),
                 market);
             cancellationToken.ThrowIfCancellationRequested();
+            // Before the save's first await, so a cancel the save beats is refused rather than accepted and ignored.
+            saving?.Invoke();
             Store(run, result, freshness.DefaultIfEmpty(DataFreshness.Simulated).Max());
             return await FinishAsync(run, RunStatus.Complete, reason: null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return await StopAsync(runId, RunStatus.Cancelled, "The run was cancelled before it finished.");
+            return await StopAsync(runId, RunStatus.Cancelled, CancelledReason);
         }
         catch (MarketDataException ex)
         {
+            // A failure is marked before it is stored, as the final save is, so a cancel the store beats is refused and
+            // one accepted first still ends cancelled. 
+            try
+            {
+                saving?.Invoke();
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return await StopAsync(runId, RunStatus.Cancelled, CancelledReason);
+            }
+
             return await StopAsync(runId, RunStatus.Failed, Describe(ex.Kind) + "; the run stopped before it finished.");
         }
     }
@@ -245,12 +269,19 @@ public sealed partial class BacktestService(
     }
 
     /// <summary>Stores a run as failed with <paramref name="reason"/>, unless it has already ended.</summary>
-    public async Task FailAsync(long runId, string reason, CancellationToken cancellationToken)
+    public Task FailAsync(long runId, string reason, CancellationToken cancellationToken) =>
+        EndAsync(runId, RunStatus.Failed, reason, cancellationToken);
+
+    /// <summary>Stores a run as cancelled, unless it has already ended: a cancel that was accepted before it stopped on an error.</summary>
+    public Task CancelAsync(long runId, CancellationToken cancellationToken) =>
+        EndAsync(runId, RunStatus.Cancelled, CancelledReason, cancellationToken);
+
+    private async Task EndAsync(long runId, RunStatus status, string reason, CancellationToken cancellationToken)
     {
         var run = await db.BacktestRuns.SingleAsync(r => r.Id == runId, cancellationToken);
         if (run.Status == RunStatus.Running)
         {
-            run.Status = RunStatus.Failed;
+            run.Status = status;
             run.StopReason = reason;
             run.CompletedAt = clock.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
@@ -259,15 +290,15 @@ public sealed partial class BacktestService(
 
     // What the cache holds for the run, decided by its request alone (BacktestDataLoader.ReadAsync), so a rerun of the
     // same request reads the same market whatever was loaded in between.
-    private async Task<BacktestMarket> MarketAsync(BacktestRun run, int maxDaysToExpiry, BacktestDataSettings data,
-        CancellationToken cancellationToken)
+    // The run simulates on what each load read while it held its ticker, not on a second read of the cache: a load
+    // of the same ticker at another rate, in another process, could have rewritten its bars since.
+    private static BacktestMarket Market(IEnumerable<BacktestHistory> histories)
     {
         var underlying = new List<BacktestUnderlyingBar>();
         var options = new List<BacktestOptionBar>();
         var dividends = new List<BacktestDividend>();
-        foreach (var ticker in run.Tickers)
+        foreach (var history in histories)
         {
-            var history = await loader.ReadAsync(ticker, run.FromDate, run.ToDate, maxDaysToExpiry, data, cancellationToken);
             underlying.AddRange(history.Sessions);
             options.AddRange(history.OptionBars);
             dividends.AddRange(history.Dividends);

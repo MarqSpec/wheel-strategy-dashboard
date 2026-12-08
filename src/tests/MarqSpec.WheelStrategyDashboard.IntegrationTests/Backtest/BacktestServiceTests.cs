@@ -2,6 +2,7 @@ using System.Globalization;
 using MarqSpec.WheelStrategyDashboard.Core.Backtest;
 using MarqSpec.WheelStrategyDashboard.Core.Data;
 using MarqSpec.WheelStrategyDashboard.Core.Rules;
+using MarqSpec.WheelStrategyDashboard.Core.RuleSets;
 using MarqSpec.WheelStrategyDashboard.IntegrationTests.Data;
 using MarqSpec.WheelStrategyDashboard.Providers;
 using MarqSpec.WheelStrategyDashboard.Providers.Synthetic;
@@ -70,6 +71,15 @@ public sealed class BacktestServiceTests(MigratedDatabaseFixture database) : ICl
         return new BacktestMarket(underlying, options, dividends);
     }
 
+    private async Task ClearAsync(params string[] tickers)
+    {
+        await using var db = database.NewContext();
+        await db.BacktestOptionBars.Where(b => tickers.Contains(b.Underlying)).ExecuteDeleteAsync();
+        await db.BacktestUnderlyingBars.Where(b => tickers.Contains(b.Underlying)).ExecuteDeleteAsync();
+        await db.BacktestDividends.Where(d => tickers.Contains(d.Underlying)).ExecuteDeleteAsync();
+        await db.BacktestDataLoads.Where(l => tickers.Contains(l.Underlying)).ExecuteDeleteAsync();
+    }
+
     [Fact]
     public async Task RunAsync_ShouldStoreTheCyclesEquityAndStatistics_WhenTheRunCompletes()
     {
@@ -129,6 +139,50 @@ public sealed class BacktestServiceTests(MigratedDatabaseFixture database) : ICl
         two.Cycles.Should().BeEquivalentTo(one.Cycles, o => o.WithStrictOrdering());
         two.Equity.Should().Equal(one.Equity);
         two.Summary.Statistics.Should().Be(one.Summary.Statistics);
+    }
+
+    // A run loads its tickers one by one and then simulates. If a load at another rate, in another process, rewrites
+    // a ticker the run has already loaded, the run still simulates on what it loaded, and its result is that of the
+    // same run with nothing else running.
+    [Fact]
+    public async Task RunAsync_ShouldSimulateOnWhatItLoaded_WhenALoadAtAnotherRateRewritesATickerItHasLoaded()
+    {
+        await ClearAsync("ACME", "GLBX");
+        var started = await StartAsync(Request("ACME", "GLBX"));
+        var market = Market();
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        market.BeforeDailyBars = cancellationToken =>
+        {
+            if (!market.Calls.Any(c => c.StartsWith("bars GLBX ", StringComparison.Ordinal)))
+            {
+                return Task.CompletedTask;
+            }
+
+            reached.TrySetResult();
+            return release.Task.WaitAsync(cancellationToken);
+        };
+
+        var run = RunAsync(started.Id, market);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        await using (var db = database.NewContext())
+        {
+            await new BacktestDataLoader(db, Market(), Clock, NullLogger<BacktestDataLoader>.Instance).LoadAsync(
+                ["ACME"], From, To, RuleSet.Default.Entry.MaxDaysToExpiry, Settings with { RiskFreeRate = 0.09m },
+                CancellationToken.None);
+        }
+
+        release.TrySetResult();
+        (await run).Status.Should().Be(RunStatus.Complete);
+
+        await ClearAsync("ACME", "GLBX");
+        var straight = await StartAsync(Request("ACME", "GLBX"));
+        await RunAsync(straight.Id);
+        var (raced, alone) = (await ViewAsync(started.Id), await ViewAsync(straight.Id));
+        raced.Cycles.Should().Contain(c => c.Underlying == "ACME");
+        raced.Cycles.Should().BeEquivalentTo(alone.Cycles, o => o.WithStrictOrdering());
+        raced.Equity.Should().Equal(alone.Equity);
+        raced.Summary.Statistics.Should().Be(alone.Summary.Statistics);
     }
 
     [Fact]
@@ -216,6 +270,32 @@ public sealed class BacktestServiceTests(MigratedDatabaseFixture database) : ICl
     }
 
     [Fact]
+    public async Task RunAsync_ShouldCallSavingOnceTheSimulationIsDone_AndStopTheRunThere_WhenItCancels()
+    {
+        var started = await StartAsync(Request("ACME"));
+        using var cancel = new CancellationTokenSource();
+        var steps = new List<BacktestProgress>();
+        (RunStatus Status, int Cycles, BacktestStep? Step)? seen = null;
+
+        await using var db = database.NewContext();
+        var ended = await Service(db).RunAsync(started.Id, new SynchronousProgress(steps.Add), cancel.Token, saving: () =>
+        {
+            using var other = database.NewContext();
+            seen = (other.BacktestRuns.AsNoTracking().Single(r => r.Id == started.Id).Status,
+                other.BacktestCycles.Count(c => c.BacktestRunId == started.Id), steps.LastOrDefault()?.Step);
+            cancel.Cancel();
+            cancel.Token.ThrowIfCancellationRequested();
+        });
+
+        seen.Should().Be(((RunStatus, int, BacktestStep?))(RunStatus.Running, 0, BacktestStep.Simulating),
+            "the hook runs once the simulation is done and before the save stores anything");
+        ended.Status.Should().Be(RunStatus.Cancelled, "a cancel the hook lets through still stops the run before its save");
+        var view = await ViewAsync(started.Id);
+        view.Summary.Statistics.Should().BeNull();
+        view.Cycles.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RunAsync_ShouldStoreTheRunAsFailedWithTheReason_WhenTheProviderFails()
     {
         var started = await StartAsync(Request("TYRL"));
@@ -232,7 +312,7 @@ public sealed class BacktestServiceTests(MigratedDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public async Task StartAsync_ShouldStoreTheSavedRuleSetAndFillModelAsTheyStand_WhenTheRequestNamesThem()
+    public async Task StartAsync_ShouldKeepTheRulesItRanWith_WhenTheRuleSetIsEditedAfterwards()
     {
         var rules = RuleSet.Default with { Cutoffs = RuleSet.Default.Cutoffs with { ProfitTakePercent = 70m } };
         long ruleSetId;
@@ -249,14 +329,13 @@ public sealed class BacktestServiceTests(MigratedDatabaseFixture database) : ICl
         await using (var db = database.NewContext())
         {
             var saved = await db.SavedRuleSets.SingleAsync(r => r.Id == ruleSetId);
-            saved.Rules = RuleSet.Default;
-            await db.SaveChangesAsync();
+            await new RuleSetService(db, Clock).EditAsync(ruleSetId, new RuleSetInput(saved.Name, RuleSet.Default), CancellationToken.None);
         }
 
         var view = await ViewAsync(started.Id);
         view.Summary.Status.Should().Be(RunStatus.Running);
         view.Summary.RuleSetId.Should().Be(ruleSetId);
-        view.Rules.Should().Be(rules, "the run keeps the rule set as it stood when it started");
+        view.Rules.Should().Be(rules, "the run keeps the version it started with, never the edit (D-30)");
         view.Fill.Should().Be(new FillModel(0.4m, 0m));
         view.Assumptions.Should().Contain(BacktestEngine.Assumptions(new FillModel(0.4m, 0m)));
     }

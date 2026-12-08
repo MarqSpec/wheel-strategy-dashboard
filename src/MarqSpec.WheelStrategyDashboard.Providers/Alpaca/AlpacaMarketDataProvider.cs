@@ -200,6 +200,30 @@ public sealed partial class AlpacaMarketDataProvider : IMarketDataProvider
         return new CorporateActions(dividends, splits);
     }
 
+    public async Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
+        CancellationToken cancellationToken)
+    {
+        RequireRange(firstDate, lastDate);
+        var days = await CallAsync(nameof(GetMarketCalendarAsync),
+            ct => _reference.GetCalendarAsync(Day(firstDate), Day(lastDate), ct), cancellationToken).ConfigureAwait(false);
+        var provenance = Now(Freshness.Live);
+
+        var sessions = new List<MarketSession>(days.Count);
+        foreach (var day in days.Where(d => d.Date >= firstDate && d.Date <= lastDate))
+        {
+            if (!TryParseTime(day.Open, out var open) || !TryParseTime(day.Close, out var close) || close <= open)
+            {
+                LogCallFailed(nameof(GetMarketCalendarAsync), MarketDataErrorKind.InvalidResponse);
+                throw new MarketDataException(MarketDataErrorKind.InvalidResponse,
+                    "InvalidResponse: Alpaca's calendar gave a session without a readable open and close.");
+            }
+
+            sessions.Add(new MarketSession(day.Date, open, close, provenance));
+        }
+
+        return [.. sessions.DistinctBy(s => s.Date).OrderBy(s => s.Date)];
+    }
+
     private OptionChainEntry Entry(OptionSymbol symbol, Ticker underlying, AlpacaOptionSnapshot? snapshot,
         AlpacaOptionContract? contract)
     {
@@ -267,6 +291,9 @@ public sealed partial class AlpacaMarketDataProvider : IMarketDataProvider
     }
 
     private static decimal? Price(decimal? price) => price > 0 ? price : null;
+
+    private static bool TryParseTime(string? text, out TimeOnly time) =>
+        TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
 
     private static bool TryParseOption(string symbol, out OptionSymbol parsed)
     {

@@ -10,7 +10,7 @@ import { VoidForm } from "./VoidForm.tsx";
 
 // One open cycle (UC-2, FR-8, FR-9): where it was bought, the premium collected, cost basis and breakeven, the
 // current price, its price strip with the cutoffs in a table beside it, and the legs recorded by hand. A leg marked
-// void stays in the table, flagged and struck through, and counts in none of the figures (FR-8).
+// void stays in the table, flagged and struck through, and counts in none of the figures (FR-8.3).
 
 function stateText(cycle: Cycle): string {
   const parts: string[] = [];
@@ -42,7 +42,7 @@ export function CycleCard({ cycle, onEditLeg }: Props) {
   return (
     <article className="cycle" aria-labelledby={headingId}>
       <h3 id={headingId}>
-        {cycle.underlying} · {stateText(cycle)} · rule set {cycle.ruleSet.name}
+        {cycle.underlying} · {stateText(cycle)} · rule set {cycle.ruleSet.name} v{cycle.ruleSet.version}
         {hits > 0 && <span className="hit-count"> · {hits === 1 ? "1 cutoff hit" : `${hits} cutoffs hit`}</span>}
       </h3>
       <p className="cycle-actions">

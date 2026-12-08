@@ -17,11 +17,11 @@ public sealed class WheelDbContextTests : IDisposable
     public void Dispose() => _context.Dispose();
 
     [Fact]
-    public void Model_ShouldMapTheFourteenEntities_WhenBuilt()
+    public void Model_ShouldMapTheFifteenEntities_WhenBuilt()
     {
         Model.GetEntityTypes().Select(e => e.ClrType).Should().BeEquivalentTo(new[]
         {
-            typeof(ScanRun), typeof(ScanCandidate), typeof(SavedRuleSet), typeof(WheelCycle), typeof(Leg),
+            typeof(ScanRun), typeof(ScanCandidate), typeof(ScanScheduleState), typeof(SavedRuleSet), typeof(WheelCycle), typeof(Leg),
             typeof(LegRevision), typeof(CycleRevision), typeof(BacktestRun), typeof(BacktestCycle), typeof(PutPath),
             typeof(BacktestUnderlyingBar), typeof(BacktestOptionBar), typeof(BacktestDividend), typeof(BacktestDataLoad),
         });
@@ -130,13 +130,15 @@ public sealed class WheelDbContextTests : IDisposable
         link.DeleteBehavior.Should().Be(DeleteBehavior.Restrict);
     }
 
+    // D-30: one row per version, unique per set; a name repeats across a set's versions, so it is not unique here.
     [Fact]
-    public void SavedRuleSet_ShouldHaveAUniqueName_WhenMapped()
+    public void SavedRuleSet_ShouldBeUniqueBySetAndVersion_WhenMapped()
     {
         var entity = Model.FindEntityType(typeof(SavedRuleSet))!;
 
-        entity.GetIndexes().Should().ContainSingle(i =>
-            i.IsUnique && i.Properties.Count == 1 && i.Properties[0].Name == nameof(SavedRuleSet.Name));
+        entity.GetIndexes().Where(i => i.IsUnique).Should().ContainSingle()
+            .Which.Properties.Select(p => p.Name).Should().Equal(nameof(SavedRuleSet.SetId), nameof(SavedRuleSet.Version));
+        entity.GetIndexes().Should().ContainSingle(i => !i.IsUnique && i.Properties.Single().Name == nameof(SavedRuleSet.Name));
     }
 
     // FR-5: a rule set in use by a scan, a cycle or a backtest cannot be deleted, so its history stays.

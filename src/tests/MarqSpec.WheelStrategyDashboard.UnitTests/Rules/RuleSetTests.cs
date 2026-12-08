@@ -37,6 +37,21 @@ public class RuleSetTests
     }
 
     [Fact]
+    public void FieldErrors_ShouldKeyEachErrorByItsField_WhenAnEntryRuleAndACutoffAreOutOfBounds()
+    {
+        var rules = RuleSet.Default with
+        {
+            Entry = new EntryRules { MinOpenInterest = -1 },
+            Cutoffs = new Cutoffs { StopLossMultiple = 0m },
+        };
+
+        var errors = rules.FieldErrors();
+
+        errors.Select(e => e.Field).Should().Equal("entry.minOpenInterest", "cutoffs.stopLossMultiple");
+        errors.Select(e => e.Message).Should().Equal(rules.Validate());
+    }
+
+    [Fact]
     public void Validate_ShouldReturnNoErrors_WhenTheRuleSetIsTheDefault()
     {
         var errors = RuleSet.Default.Validate();

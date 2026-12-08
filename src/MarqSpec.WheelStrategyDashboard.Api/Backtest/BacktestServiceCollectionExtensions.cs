@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MarqSpec.WheelStrategyDashboard.Core.Backtest;
+using MarqSpec.WheelStrategyDashboard.Providers;
+using MarqSpec.WheelStrategyDashboard.Providers.Alpaca;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -29,11 +31,24 @@ public static class BacktestServiceCollectionExtensions
             .Bind(configuration.GetSection(BacktestDataOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        services.AddSingleton(sp => sp.GetRequiredService<IOptions<BacktestDataOptions>>().Value.ToSettings());
+        services.AddOptions<BacktestCacheJobOptions>()
+            .Bind(configuration.GetSection(BacktestCacheJobOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton(sp =>
+        {
+            // The same choice AddMarketData makes: no Alpaca keys means the synthetic provider, and its bars must not
+            // be stored under an Alpaca feed. 
+            var alpaca = sp.GetRequiredService<IOptions<AlpacaOptions>>().Value;
+            var feed = alpaca.HasCredentials ? BacktestFeeds.Alpaca(alpaca.StockFeed, alpaca.OptionFeed) : BacktestFeeds.Synthetic;
+            return sp.GetRequiredService<IOptions<BacktestDataOptions>>().Value.ToSettings(feed);
+        });
         services.AddScoped<BacktestDataLoader>();
+        services.AddScoped<IBacktestCachePurge>(sp => sp.GetRequiredService<BacktestDataLoader>());
         services.AddScoped<BacktestService>();
         services.AddSingleton<BacktestCoordinator>();
         services.AddHostedService<BacktestStartup>();
+        services.AddHostedService<BacktestCachePurgeJob>();
         services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, BacktestJsonContext.Default));
         return services;

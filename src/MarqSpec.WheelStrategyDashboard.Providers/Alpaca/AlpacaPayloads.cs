@@ -90,6 +90,12 @@ internal sealed record AlpacaOptionContractsResponse(
     [property: JsonPropertyName("option_contracts")] IReadOnlyList<AlpacaOptionContract>? OptionContracts,
     [property: JsonPropertyName("next_page_token")] string? NextPageToken);
 
+/// <summary>One trading day of Alpaca's calendar; <c>open</c> and <c>close</c> are New York times, "09:30".</summary>
+internal sealed record AlpacaCalendarDay(
+    [property: JsonPropertyName("date")] DateOnly Date,
+    [property: JsonPropertyName("open")] string Open,
+    [property: JsonPropertyName("close")] string Close);
+
 [JsonSourceGenerationOptions(NumberHandling = JsonNumberHandling.AllowReadingFromString)]
 [JsonSerializable(typeof(AlpacaStockSnapshot))]
 [JsonSerializable(typeof(AlpacaStockBarsResponse))]
@@ -98,4 +104,5 @@ internal sealed record AlpacaOptionContractsResponse(
 [JsonSerializable(typeof(AlpacaCorporateActionsResponse))]
 [JsonSerializable(typeof(IReadOnlyList<AlpacaAsset>))]
 [JsonSerializable(typeof(AlpacaOptionContractsResponse))]
+[JsonSerializable(typeof(IReadOnlyList<AlpacaCalendarDay>))]
 internal sealed partial class AlpacaJsonContext : JsonSerializerContext;

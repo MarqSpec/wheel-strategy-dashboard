@@ -10,12 +10,22 @@ using Microsoft.Extensions.Options;
 
 namespace MarqSpec.WheelStrategyDashboard.Api.Scanner;
 
-/// <summary>When the scheduled scan runs next, and whether a scan is running now.</summary>
-/// <param name="Enabled">Whether the scheduled scan is on (<c>Scanner__ScheduleEnabled</c>).</param>
-/// <param name="IntervalMinutes">Minutes between scheduled scans in market hours.</param>
-/// <param name="NextRunAt">The next scheduled scan, UTC; null when the schedule is off or no scan has run yet.</param>
+/// <summary>
+/// The scheduled scan: whether it is on or paused, the filter it repeats, when it runs next, and whether a scan is
+/// running now (FR-4, D-29).
+/// </summary>
+/// <param name="Enabled">Whether the scheduled scan is configured on (<c>Scanner__ScheduleEnabled</c>); off, nothing pauses or resumes it.</param>
+/// <param name="IntervalMinutes">Minutes between scheduled scans in the market's sessions.</param>
+/// <param name="Paused">Whether the user has paused it (<c>POST /api/scanner/schedule/pause</c>); kept across restarts.</param>
+/// <param name="Filter">The filter it repeats, as pinned (<c>PUT /api/scanner/schedule/filter</c>); null until one is pinned.</param>
+/// <param name="FilterPinnedAt">When that filter was pinned, UTC; null with it.</param>
+/// <param name="NextRunAt">
+/// The next scheduled scan, UTC; null when the schedule is off or paused, no filter is pinned, or the market calendar
+/// could not be read.
+/// </param>
 /// <param name="Running">Whether a scan is running now.</param>
-public sealed record ScanScheduleView(bool Enabled, int IntervalMinutes, DateTimeOffset? NextRunAt, bool Running);
+public sealed record ScanScheduleView(bool Enabled, int IntervalMinutes, bool Paused, ScanFilter? Filter,
+    DateTimeOffset? FilterPinnedAt, DateTimeOffset? NextRunAt, bool Running);
 
 /// <summary>The JSON contracts of the scanner routes, generated at build time (CONVENTIONS.md §3).</summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
@@ -35,6 +45,9 @@ public static class ScannerEndpoints
     // A filter document is a few hundred bytes; anything far larger is not one.
     private const int MaxBodyBytes = 16 * 1024;
 
+    // No preamble, so the reader does not strip a byte-order mark itself.
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
     /// <summary>Registers the scan service, its options, the one-at-a-time coordinator, the scheduled job and the JSON contracts.</summary>
     public static IServiceCollection AddScannerApi(this IServiceCollection services, IConfiguration configuration)
     {
@@ -44,7 +57,9 @@ public static class ScannerEndpoints
             .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<ScannerOptions>>().Value.ToScanOptions());
         services.AddScoped<ScanService>();
+        services.AddScoped<ScanScheduleStore>();
         services.AddSingleton<ScanCoordinator>();
+        services.AddSingleton<ScanCalendar>();
         services.AddHostedService<ScanJob>();
         services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, ScannerJsonContext.Default));
@@ -63,7 +78,8 @@ public static class ScannerEndpoints
                 "The body is a ScanFilter document (`GET /api/scanner/filter-schema`); a field it breaks is refused " +
                 "under its name (`cash`, `entry.minDelta`), and JSON that does not parse under `body`. The scan runs " +
                 "in the background: the answer is the stored run, `running`, and `Location` names the route to read it " +
-                "at. A scan already running is 409. The scheduled scan repeats the newest run's filter (D-5).")
+                "at. A scan already running is 409. It does not change the filter the scheduled scan repeats, which is " +
+                "pinned on its own (`PinScanScheduleFilter`, D-29).")
             .Accepts<ScanFilter>("application/json")
             .Produces<ScanRunView>(StatusCodes.Status202Accepted)
             .ProducesValidationProblem()
@@ -95,12 +111,45 @@ public static class ScannerEndpoints
 
         scanner.MapGet("/schedule", ScheduleAsync)
             .WithName("GetScanSchedule")
-            .WithSummary("When the scheduled scan runs next.")
+            .WithSummary("The scheduled scan: on or paused, its filter, and when it runs next.")
             .WithDescription(
-                "Whether the schedule is on, its interval, the next slot in market hours (null when it is off or no " +
-                "scan has run, since it repeats the newest run's filter) and whether a scan is running now.")
+                "Whether the schedule is configured on, whether it is paused, its interval, the filter it repeats as " +
+                "pinned (null until one is), the next slot in the market's sessions from the provider's calendar, so " +
+                "never on a holiday or after an early close (null when it is off or paused, no filter is pinned, or the " +
+                "calendar cannot be read) and whether a scan is running now.")
             .Produces<ScanScheduleView>()
             .RequirePermission(ApiPermission.ScannerRead);
+
+        scanner.MapPut("/schedule/filter", PinFilterAsync)
+            .WithName("PinScanScheduleFilter")
+            .WithSummary("Pin the ScanFilter document the scheduled scan repeats.")
+            .WithDescription(
+                "The body is a ScanFilter document, refused as `StartScan` refuses one. It becomes the filter every " +
+                "scheduled scan uses until another is pinned; a scan on demand never changes it (D-29). It is kept " +
+                "across restarts and starts no scan. The answer is the schedule as `GetScanSchedule` shows it.")
+            .Accepts<ScanFilter>("application/json")
+            .Produces<ScanScheduleView>()
+            .ProducesValidationProblem()
+            .RequirePermission(ApiPermission.ScannerRun);
+
+        scanner.MapPost("/schedule/pause", PauseAsync)
+            .WithName("PauseScanSchedule")
+            .WithSummary("Pause the scheduled scan.")
+            .WithDescription(
+                "No scheduled scan starts until it is resumed; a scan already running finishes, and a scan on demand " +
+                "runs either way. Kept across restarts; pausing a paused schedule changes nothing. The answer is the " +
+                "schedule as `GetScanSchedule` shows it.")
+            .Produces<ScanScheduleView>()
+            .RequirePermission(ApiPermission.ScannerRun);
+
+        scanner.MapPost("/schedule/resume", ResumeAsync)
+            .WithName("ResumeScanSchedule")
+            .WithSummary("Resume the scheduled scan.")
+            .WithDescription(
+                "Scheduled scans start again from the next slot. Kept across restarts; resuming a schedule that is not " +
+                "paused changes nothing. The answer is the schedule as `GetScanSchedule` shows it.")
+            .Produces<ScanScheduleView>()
+            .RequirePermission(ApiPermission.ScannerRun);
 
         scanner.MapGet("/filter-schema", FilterSchema)
             .WithName("GetScanFilterSchema")
@@ -115,19 +164,10 @@ public static class ScannerEndpoints
     private static async Task<Results<Accepted<ScanRunView>, ValidationProblem, ProblemHttpResult>> StartAsync(
         HttpRequest request, ScanService scans, ScanCoordinator coordinator, CancellationToken cancellationToken)
     {
-        var body = await ReadBodyAsync(request, cancellationToken);
-        var parsed = body is null
-            ? new ScanFilterParse(null, new Dictionary<string, string[]> { ["body"] = ["The body is larger than a ScanFilter document can be."] })
-            : ScanFilterDocument.Parse(body);
-        if (parsed.Filter is not { } filter)
+        var read = await ReadFilterAsync(request, scans, cancellationToken);
+        if (read.Filter is not { } filter)
         {
-            return Refused(parsed.Errors);
-        }
-
-        var refusals = await scans.ValidateAsync(filter, cancellationToken);
-        if (refusals.Count > 0)
-        {
-            return Refused(refusals);
+            return Refused(read.Errors);
         }
 
         var started = await coordinator.TryStartAsync(filter, ScanTrigger.OnDemand, cancellationToken);
@@ -148,14 +188,45 @@ public static class ScannerEndpoints
             : TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, title: "NotFound", detail: "NotFound: no scan has that id.");
 
     private static async Task<Ok<ScanScheduleView>> ScheduleAsync(
-        ScanService scans, ScanCoordinator coordinator, IOptions<ScannerOptions> options, TimeProvider clock,
-        CancellationToken cancellationToken)
+        ScanScheduleStore schedule, ScanCoordinator coordinator, ScanCalendar calendar, IOptions<ScannerOptions> options,
+        TimeProvider clock, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await ViewAsync(await schedule.ReadAsync(cancellationToken), coordinator, calendar, options.Value,
+            clock, cancellationToken));
+
+    private static async Task<Results<Ok<ScanScheduleView>, ValidationProblem>> PinFilterAsync(
+        HttpRequest request, ScanService scans, ScanScheduleStore schedule, ScanCoordinator coordinator,
+        ScanCalendar calendar, IOptions<ScannerOptions> options, TimeProvider clock, CancellationToken cancellationToken)
     {
-        var hasFilter = await scans.LastFilterAsync(cancellationToken) is not null;
-        var settings = options.Value;
-        return TypedResults.Ok(new ScanScheduleView(
-            settings.ScheduleEnabled, settings.IntervalMinutes, ScanJob.NextRun(settings, hasFilter, clock.GetUtcNow()),
-            coordinator.IsRunning));
+        var read = await ReadFilterAsync(request, scans, cancellationToken);
+        if (read.Filter is not { } filter)
+        {
+            return Refused(read.Errors);
+        }
+
+        var pinned = await schedule.PinAsync(filter, cancellationToken);
+        return TypedResults.Ok(await ViewAsync(pinned, coordinator, calendar, options.Value, clock, cancellationToken));
+    }
+
+    private static async Task<Ok<ScanScheduleView>> PauseAsync(
+        ScanScheduleStore schedule, ScanCoordinator coordinator, ScanCalendar calendar, IOptions<ScannerOptions> options,
+        TimeProvider clock, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await ViewAsync(await schedule.SetPausedAsync(true, cancellationToken), coordinator, calendar,
+            options.Value, clock, cancellationToken));
+
+    private static async Task<Ok<ScanScheduleView>> ResumeAsync(
+        ScanScheduleStore schedule, ScanCoordinator coordinator, ScanCalendar calendar, IOptions<ScannerOptions> options,
+        TimeProvider clock, CancellationToken cancellationToken) =>
+        TypedResults.Ok(await ViewAsync(await schedule.SetPausedAsync(false, cancellationToken), coordinator, calendar,
+            options.Value, clock, cancellationToken));
+
+    private static async Task<ScanScheduleView> ViewAsync(ScanScheduleSettings settings, ScanCoordinator coordinator,
+        ScanCalendar calendar, ScannerOptions options, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        var sessions = options.ScheduleEnabled && !settings.Paused && settings.Filter is not null
+            ? await calendar.SessionsAsync(cancellationToken)
+            : null;
+        return new ScanScheduleView(options.ScheduleEnabled, options.IntervalMinutes, settings.Paused, settings.Filter,
+            settings.FilterPinnedAt, ScanJob.NextRun(options, settings, sessions, clock.GetUtcNow()), coordinator.IsRunning);
     }
 
     private static ContentHttpResult FilterSchema() =>
@@ -164,7 +235,25 @@ public static class ScannerEndpoints
     private static ValidationProblem Refused(IReadOnlyDictionary<string, string[]> errors) =>
         TypedResults.ValidationProblem(errors, detail: "Validation: correct the fields named and send it again.", title: "Validation");
 
-    // The body as text, or null when it is longer than MaxBodyBytes.
+    // The body as a ScanFilter the rule set it names accepts, or the refusals keyed by field.
+    private static async Task<ScanFilterParse> ReadFilterAsync(HttpRequest request, ScanService scans,
+        CancellationToken cancellationToken)
+    {
+        var body = await ReadBodyAsync(request, cancellationToken);
+        var parsed = body is null
+            ? new ScanFilterParse(null, new Dictionary<string, string[]> { ["body"] = ["The body is larger than a ScanFilter document can be."] })
+            : ScanFilterDocument.Parse(body);
+        if (parsed.Filter is not { } filter)
+        {
+            return parsed;
+        }
+
+        var refusals = await scans.ValidateAsync(filter, cancellationToken);
+        return refusals.Count > 0 ? new ScanFilterParse(null, refusals) : parsed;
+    }
+
+    // The body as text, or null when it is longer than MaxBodyBytes. It is read as UTF-8 and nothing else, with a
+    // leading byte-order mark kept as U+FEFF: the document reader ignores one, wherever its text comes from (D-25).
     private static async Task<string?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (request.ContentLength > MaxBodyBytes)
@@ -172,7 +261,7 @@ public static class ScannerEndpoints
             return null;
         }
 
-        using var reader = new StreamReader(request.Body, Encoding.UTF8);
+        using var reader = new StreamReader(request.Body, Utf8, detectEncodingFromByteOrderMarks: false);
         var buffer = new char[MaxBodyBytes + 1];
         var read = 0;
         int chunk;

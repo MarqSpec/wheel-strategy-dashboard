@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 import { config } from "../config.ts";
+import { clearApiKey, getApiKey, hasApiKey, setApiKey } from "./apiKey.ts";
+
+export { hasApiKey, setApiKey };
 
 // The one module that calls the backend (CONVENTIONS.md §5 *The frontend's calls*): base URL, the API key
 // and correlation id headers, a timeout on every request, the zod parse of the response, retries for idempotent
@@ -40,20 +43,17 @@ const TIMEOUT_MS = 10_000;
 const READ_RETRIES = 2;
 const RETRY_BASE_MS = 250;
 
-// The API key, held in this module's memory only: never in the bundle, storage, a URL or a log (D-15).
-let apiKey: string | null = null;
-
-/** Sets the key every later call presents in X-Api-Key; null forgets it. */
-export function setApiKey(key: string | null): void {
-  apiKey = key?.trim() ? key.trim() : null;
-}
-
-/** True when a key has been entered in this tab. */
-export function hasApiKey(): boolean {
-  return apiKey !== null;
-}
-
 type Method = "GET" | "POST" | "PUT";
+
+/** How one call is made: the signal that cancels it, and whether it answers the viewer's key-form submit. */
+export interface Call {
+  signal?: AbortSignal;
+  /**
+   * True only on the reads a tab's loader makes right after that tab's key form (`takeKeySubmitted`): a 401 is the
+   * key the viewer just entered being refused, so it is shown and not retried without the key. Nothing else sets it.
+   */
+  keySubmitted?: boolean;
+}
 
 /** Calls the API and returns its body parsed by schema; throws ApiError on any failure. */
 export async function request<T>(
@@ -61,14 +61,24 @@ export async function request<T>(
   path: string,
   schema: z.ZodType<T>,
   body?: unknown,
-  signal?: AbortSignal,
+  call: Call = {},
 ): Promise<T> {
+  const { signal, keySubmitted = false } = call;
   // Only idempotent reads are retried; a write is sent once (§5).
   const attempts = method === "GET" ? READ_RETRIES + 1 : 1;
   for (let attempt = 1; ; attempt++) {
+    const includeKey = getApiKey() !== null;
     try {
-      return await send(method, path, schema, body, signal);
+      return await send(method, path, schema, body, signal, includeKey);
     } catch (error) {
+      // A stored key rejected by a keyless API is tried once with no key. The stored key stays until that
+      // retry succeeds, so a 401 from an API that still requires a key does not wipe it. A key the viewer just
+      // submitted is not retried: the call says so itself.
+      if (error instanceof ApiError && error.category === "Unauthorized" && includeKey && !keySubmitted) {
+        const opened = await send(method, path, schema, body, signal, false);
+        clearApiKey();
+        return opened;
+      }
       const transient = error instanceof ApiError && error.category === "Transient";
       if (!transient || attempt >= attempts || signal?.aborted) {
         throw error;
@@ -84,13 +94,14 @@ async function send<T>(
   schema: z.ZodType<T>,
   body: unknown,
   signal: AbortSignal | undefined,
+  includeKey: boolean,
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: "application/json",
     "X-Correlation-Id": crypto.randomUUID(),
   };
-  if (apiKey !== null) {
-    headers["X-Api-Key"] = apiKey;
+  if (includeKey && getApiKey() !== null) {
+    headers["X-Api-Key"] = getApiKey() ?? "";
   }
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -135,7 +146,10 @@ async function toError(response: Response): Promise<ApiError> {
     case 401:
       return new ApiError("Unauthorized", "Unauthorized: enter a valid API key.");
     case 403:
-      return new ApiError("Forbidden", "Forbidden: this API key does not hold the permission this page needs.");
+      return new ApiError(
+        "Forbidden",
+        detail ?? "Forbidden: this API key does not hold the permission this page needs.",
+      );
     case 404:
       return new ApiError("NotFound", detail ?? "NotFound: it no longer exists.");
     case 409:

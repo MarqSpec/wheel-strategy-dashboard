@@ -2,14 +2,17 @@
 
 .history {
   text-align: left;
-  padding: 16px 24px;
+  padding: 16px;
 }
 
+
 .history .badge,
-.history .thin {
-  border: 1px solid var(--accent);
+.history .thin,
+.history .early-mark {
+  border: 1px solid var(--badge-line, var(--accent));
   border-radius: 4px;
-  color: var(--accent);
+  color: var(--badge-ink, var(--accent));
+  background: var(--badge-fill, transparent);
   padding: 0 6px;
   font-size: 0.75em;
   font-weight: 600;
@@ -28,16 +31,23 @@
 
 .history .panel,
 .history .empty {
-  border: 1px solid var(--border);
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 12px 16px;
+  padding: 12px 14px;
   margin-bottom: 16px;
 }
 
 .history .panels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  gap: 0 16px;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 800px) {
+  .history .panels {
+    grid-template-columns: 1fr;
+  }
 }
 
 .history .history-filter {
@@ -55,7 +65,7 @@
 
 .history .field-error,
 .history [role="alert"] {
-  color: #c62828;
+  color: var(--danger);
   font-size: 0.85em;
 }
 

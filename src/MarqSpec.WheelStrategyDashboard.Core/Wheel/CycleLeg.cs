@@ -4,7 +4,8 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Wheel;
 /// <summary>
 /// One leg of a Wheel cycle. Built only through the factories, so each kind carries the fields it needs. Prices
 /// are per share and fees are in dollars for the whole leg; an assignment, expiry or called-away leg takes its
-/// strike and contracts from the option it settles, and a shares-sold leg sells every share held.
+/// strike from the option it settles and settles the contracts it names, or every open contract when it names
+/// none, and a shares-sold leg sells every share held.
 /// </summary>
 public sealed record CycleLeg
 {
@@ -16,7 +17,7 @@ public sealed record CycleLeg
     /// <summary>What the leg did.</summary>
     public LegKind Kind { get; }
 
-    /// <summary>Contracts sold, bought back or rolled; null when the leg settles the open option as it stands.</summary>
+    /// <summary>Contracts sold, bought back, rolled or settled; null when the leg settles every open contract.</summary>
     public int? Contracts { get; private init; }
 
     /// <summary>The strike of the option the leg sells; null when it sells none.</summary>
@@ -63,14 +64,22 @@ public sealed record CycleLeg
         return sold with { BuyBackPerShare = buyBackPerShare };
     }
 
-    /// <summary>The open option expired worthless.</summary>
-    public static CycleLeg Expire() => new(LegKind.Expire);
+    /// <summary>
+    /// <paramref name="contracts"/> of the open option expired worthless; every open contract when null.
+    /// </summary>
+    public static CycleLeg Expire(int? contracts = null) => Settle(LegKind.Expire, 0m, contracts);
 
-    /// <summary>The open put assigned: the shares bought at its strike.</summary>
-    public static CycleLeg Assignment(decimal fees) => Settle(LegKind.Assignment, fees);
+    /// <summary>
+    /// <paramref name="contracts"/> of the open put assigned, every open contract when null: the shares bought at
+    /// its strike.
+    /// </summary>
+    public static CycleLeg Assignment(decimal fees, int? contracts = null) => Settle(LegKind.Assignment, fees, contracts);
 
-    /// <summary>The open call assigned: the shares sold at its strike.</summary>
-    public static CycleLeg CalledAway(decimal fees) => Settle(LegKind.CalledAway, fees);
+    /// <summary>
+    /// <paramref name="contracts"/> of the open call assigned, every open contract when null: the shares sold at
+    /// its strike.
+    /// </summary>
+    public static CycleLeg CalledAway(decimal fees, int? contracts = null) => Settle(LegKind.CalledAway, fees, contracts);
 
     /// <summary>Every share held sold outright at <paramref name="pricePerShare"/>.</summary>
     public static CycleLeg SharesSold(decimal pricePerShare, decimal fees)
@@ -95,9 +104,14 @@ public sealed record CycleLeg
         };
     }
 
-    private static CycleLeg Settle(LegKind kind, decimal fees)
+    private static CycleLeg Settle(LegKind kind, decimal fees, int? contracts = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(fees);
-        return new CycleLeg(kind) { Fees = fees };
+        if (contracts is { } count)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count, nameof(contracts));
+        }
+
+        return new CycleLeg(kind) { Fees = fees, Contracts = contracts };
     }
 }

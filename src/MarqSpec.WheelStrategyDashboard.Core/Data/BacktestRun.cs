@@ -1,6 +1,6 @@
 namespace MarqSpec.WheelStrategyDashboard.Core.Data;
 
-/// <summary>One backtest, with everything needed to reproduce it (FR-14).</summary>
+/// <summary>One backtest, with everything needed to reproduce it (FR-14.5, FR-14.6).</summary>
 public sealed class BacktestRun
 {
     /// <summary>The run's key.</summary>
@@ -42,7 +42,7 @@ public sealed class BacktestRun
     /// <summary>The last day of market data the run actually had; null until it has read any.</summary>
     public DateOnly? DataToDate { get; set; }
 
-    /// <summary>Every assumption the run applied, as a JSON document (FR-14).</summary>
+    /// <summary>Every assumption the run applied, as a JSON document (FR-14.6).</summary>
     public required string AssumptionsJson { get; set; }
 
     /// <summary>The rule set's entry rules and cutoffs as they stood when the run started, as a JSON document: the run stays reproducible after the saved rule set changes.</summary>

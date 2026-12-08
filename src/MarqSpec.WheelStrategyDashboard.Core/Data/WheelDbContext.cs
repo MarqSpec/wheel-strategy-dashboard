@@ -15,11 +15,14 @@ public sealed class WheelDbContext(DbContextOptions<WheelDbContext> options) : D
 
     public DbSet<ScanCandidate> ScanCandidates => Set<ScanCandidate>();
 
+    /// <summary>The scheduled scan's pause and pinned filter: one row (FR-4, D-29).</summary>
+    public DbSet<ScanScheduleState> ScanScheduleStates => Set<ScanScheduleState>();
+
     public DbSet<WheelCycle> WheelCycles => Set<WheelCycle>();
 
     public DbSet<Leg> Legs => Set<Leg>();
 
-    /// <summary>Each leg's terms before every change the user made to it (FR-8).</summary>
+    /// <summary>Each leg's terms before every change the user made to it (FR-8.4).</summary>
     public DbSet<LegRevision> LegRevisions => Set<LegRevision>();
 
     public DbSet<CycleRevision> CycleRevisions => Set<CycleRevision>();
@@ -27,16 +30,16 @@ public sealed class WheelDbContext(DbContextOptions<WheelDbContext> options) : D
     /// <summary>Each scanned put's daily path to expiry, read once it has expired (FR-12).</summary>
     public DbSet<PutPath> PutPaths => Set<PutPath>();
 
-    /// <summary>The backtest's cache of underlying sessions (FR-13).</summary>
+    /// <summary>The backtest's cache of underlying sessions (FR-13.1).</summary>
     public DbSet<BacktestUnderlyingBar> BacktestUnderlyingBars => Set<BacktestUnderlyingBar>();
 
-    /// <summary>The backtest's cache of option sessions with their solved IV and delta (FR-13).</summary>
+    /// <summary>The backtest's cache of option sessions with their solved IV and delta (FR-13.1, FR-13.4).</summary>
     public DbSet<BacktestOptionBar> BacktestOptionBars => Set<BacktestOptionBar>();
 
-    /// <summary>The backtest's cache of cash dividends (FR-13).</summary>
+    /// <summary>The backtest's cache of cash dividends (FR-13.1).</summary>
     public DbSet<BacktestDividend> BacktestDividends => Set<BacktestDividend>();
 
-    /// <summary>What the backtest's cache holds, by ticker and date range (FR-13).</summary>
+    /// <summary>What the backtest's cache holds, by ticker and date range (FR-13.1).</summary>
     public DbSet<BacktestDataLoad> BacktestDataLoads => Set<BacktestDataLoad>();
 
     public DbSet<BacktestRun> BacktestRuns => Set<BacktestRun>();
@@ -58,6 +61,10 @@ public sealed class WheelDbContext(DbContextOptions<WheelDbContext> options) : D
         configurationBuilder.Properties<ScanTrigger>().HaveConversion<string>().HaveMaxLength(16);
     }
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        modelBuilder.HasSequence<long>(Configurations.SavedRuleSetConfiguration.SetIdSequence);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(WheelDbContext).Assembly);
+    }
 }

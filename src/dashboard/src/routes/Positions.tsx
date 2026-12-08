@@ -8,6 +8,7 @@ import { CycleCard } from "../components/CycleCard.tsx";
 import { LegForm } from "../components/LegForm.tsx";
 import { VoidCycles } from "../components/VoidCycles.tsx";
 import { marketTime } from "../format.ts";
+import { useShellFreshness } from "../useShellFreshness.tsx";
 import "./Positions.css";
 import type { LoaderData } from "./positionsData.ts";
 
@@ -27,33 +28,32 @@ export function Positions() {
   const closeForm = useCallback(() => setForm({ mode: "closed" }), []);
   const editLegOf = useCallback((cycle: Cycle, leg: CycleLeg) => setForm({ mode: "edit", cycle, leg }), []);
 
+  const openCycles = data.kind === "cycles" ? data.open : [];
+  const freshest = openCycles
+    .map((cycle) => cycle.prices.underlying)
+    .filter((quote) => quote !== null)
+    .reduce<(typeof openCycles)[number]["prices"]["underlying"]>(
+      (newest, quote) => (newest === null || Date.parse(quote.asOf) > Date.parse(newest.asOf) ? quote : newest),
+      null,
+    );
+  const freshness = useShellFreshness(
+    freshest === null ? [] : [freshest.freshness],
+    freshest === null ? null : `prices as of ${marketTime(freshest.asOf)}`,
+  );
+
   if (data.kind === "needs-key") {
     return (
       <main className="positions">
-        <h1>Positions</h1>
+        <h1 className="page-title">Positions</h1>
         <ApiKeyForm message={data.message} />
       </main>
     );
   }
 
-  // The newest underlying price across the open cycles, for the line above them.
-  const freshest =
-    data.open
-      .map((c) => c.prices.underlying)
-      .filter((p) => p !== null)
-      .reduce<(typeof data.open)[number]["prices"]["underlying"]>(
-        (newest, p) => (newest === null || Date.parse(p.asOf) > Date.parse(newest.asOf) ? p : newest),
-        null,
-      );
-
   return (
     <main className="positions">
-      <h1>Positions</h1>
-      {freshest !== null && (
-        <p className="freshness">
-          <strong>{freshest.freshness.toUpperCase()}</strong> prices as of {marketTime(freshest.asOf)}
-        </p>
-      )}
+      <h1 className="page-title">Positions</h1>
+      {freshness}
 
       <section aria-labelledby="open-heading">
         <h2 id="open-heading">Open cycles · {data.open.length}</h2>
@@ -72,22 +72,28 @@ export function Positions() {
         {data.moreOpen && <p className="note">Showing the newest 50 open cycles.</p>}
       </section>
 
-      <section aria-label="Record">
-        {form.mode === "closed" ? (
-          <button type="button" onClick={() => setForm({ mode: "record" })}>
-            Record a leg
-          </button>
-        ) : (
-          <LegForm
-            key={form.mode === "edit" ? `edit-${form.leg.id}` : "record"}
-            openCycles={data.open}
-            editing={form.mode === "edit" ? { cycle: form.cycle, leg: form.leg } : undefined}
-            onDone={closeForm}
-          />
-        )}
-      </section>
+      <div className="split">
+        <section className="panel" aria-label="Record">
+          {form.mode === "closed" ? (
+            <>
+              <h2>Record a leg</h2>
+              <button type="button" onClick={() => setForm({ mode: "record" })}>
+                Record a leg
+              </button>
+            </>
+          ) : (
+            <LegForm
+              key={form.mode === "edit" ? `edit-${form.leg.id}` : "record"}
+              openCycles={data.open}
+              ruleSets={data.ruleSets}
+              editing={form.mode === "edit" ? { cycle: form.cycle, leg: form.leg } : undefined}
+              onDone={closeForm}
+            />
+          )}
+        </section>
 
-      <ClosedCycles cycles={data.closed} />
+        <ClosedCycles cycles={data.closed} />
+      </div>
       {data.moreClosed && <p className="note">Showing the newest 50 closed cycles.</p>}
 
       <VoidCycles cycles={data.voided} />

@@ -29,6 +29,22 @@ public class ApiKeyStoreTests
         identity.Permissions.Should().BeEquivalentTo([ApiPermission.ScannerRead]);
     }
 
+    // A blank slot compose leaves when no key is set is not a key: the store holds only the configured entries, so a
+    // blank presented key matches nothing, whatever whitespace the slot held.
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    [InlineData("  ")]
+    public void Find_ShouldMatchNoBlankSlot_WhenTheSlotOnlyHoldsWhitespace(string blank)
+    {
+        var store = Store(
+            new ApiKeyEntry { Name = "owner", Key = OwnerKey, Group = "Owner" },
+            new ApiKeyEntry { Name = " ", Key = blank, Permissions = [" "] });
+
+        store.Find(blank).Should().BeNull();
+        store.Find(OwnerKey)!.Name.Should().Be("owner");
+    }
+
     [Fact]
     public void Find_ShouldExpandTheGroup_WhenTheKeyWasIssuedFromOne()
     {

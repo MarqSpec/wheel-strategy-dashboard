@@ -9,6 +9,7 @@ public class PermissionTests
     [
         "scanner:read", "scanner:run", "positions:read", "positions:write",
         "rules:write", "history:read", "backtest:read", "backtest:run",
+        "metrics:read",
     ];
 
     [Fact]
@@ -28,6 +29,7 @@ public class PermissionTests
     [InlineData("history:read", ApiPermission.HistoryRead)]
     [InlineData("backtest:read", ApiPermission.BacktestRead)]
     [InlineData("backtest:run", ApiPermission.BacktestRun)]
+    [InlineData("metrics:read", ApiPermission.MetricsRead)]
     public void TryParse_ShouldReturnThePermission_WhenTheNameIsAPrdName(string name, ApiPermission expected)
     {
         PermissionNames.TryParse(name, out var parsed).Should().BeTrue();

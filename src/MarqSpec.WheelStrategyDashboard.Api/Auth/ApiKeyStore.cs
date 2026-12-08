@@ -16,11 +16,14 @@ public sealed class ApiKeyStore
 {
     private readonly IReadOnlyList<(byte[] Hash, ApiKeyIdentity Identity)> _keys;
 
-    /// <summary>Hashes every configured key once; options are validated at startup first.</summary>
+    /// <summary>
+    /// Hashes every configured key once; options are validated at startup first. A blank slot is not a key, so it is
+    /// not held.
+    /// </summary>
     public ApiKeyStore(IOptions<ApiKeyOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _keys = options.Value.Keys
+        _keys = options.Value.ConfiguredKeys()
             .Select(e => (Hash(e.Key), new ApiKeyIdentity(e.Name, Grants(e))))
             .ToList();
     }

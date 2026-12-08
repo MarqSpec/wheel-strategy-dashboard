@@ -29,13 +29,21 @@ public interface IMarketDataProvider
     /// <summary>
     /// Every call and put of <paramref name="underlying"/> expiring from <paramref name="firstExpiry"/> to
     /// <paramref name="lastExpiry"/>, expired contracts included, by expiry, strike then right; empty when none was
-    /// listed. The backtest reads which contracts existed from it (FR-13).
+    /// listed. The backtest reads which contracts existed from it (FR-13.1).
     /// </summary>
     Task<IReadOnlyList<OptionContract>> GetOptionContractsAsync(Ticker underlying, DateOnly firstExpiry,
         DateOnly lastExpiry, CancellationToken cancellationToken);
 
     /// <summary>The daily bars of one contract from <paramref name="firstDate"/> to <paramref name="lastDate"/>, in date order. A day with no trade has no bar.</summary>
     Task<IReadOnlyList<OptionBar>> GetOptionBarsAsync(OptionSymbol contract, DateOnly firstDate, DateOnly lastDate,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The market's sessions from <paramref name="firstDate"/> to <paramref name="lastDate"/>, in date order: each day
+    /// the US market trades, with its regular open and close. A weekend or holiday has none, and an early close closes
+    /// before 16:00. The scheduled scan reads its market hours from it (FR-4, D-29).
+    /// </summary>
+    Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
         CancellationToken cancellationToken);
 
     /// <summary>The cash dividends and splits of <paramref name="ticker"/> with an ex-date from <paramref name="firstDate"/> to <paramref name="lastDate"/>.</summary>

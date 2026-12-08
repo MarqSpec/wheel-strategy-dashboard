@@ -2,7 +2,7 @@ import type { ScanCandidate, ScanRun, ScanSchedule } from "../api/scanner.ts";
 
 // Synthetic scans for the component tests, shaped as the Scanner routes answer. Every ticker and figure is made up.
 
-const quotedAt = "2026-12-08T15:15:00+00:00";
+const quotedAt = "2026-12-08T15:15:00Z";
 
 function closes(from: number, to: number) {
   return Array.from({ length: 90 }, (_, i) => ({
@@ -95,8 +95,8 @@ export const candidates: ScanCandidate[] = [
 export function run(partial: Partial<ScanRun> = {}): ScanRun {
   return {
     id: 41,
-    startedAt: "2026-12-08T15:30:00+00:00",
-    completedAt: "2026-12-08T15:31:10+00:00",
+    startedAt: "2026-12-08T15:30:00Z",
+    completedAt: "2026-12-08T15:31:10Z",
     status: "complete",
     trigger: "onDemand",
     filter: { version: 1, cash: 25000, maxSharePrice: 250 },
@@ -119,7 +119,7 @@ export function run(partial: Partial<ScanRun> = {}): ScanRun {
     slices: [
       {
         runId: 41,
-        startedAt: "2026-12-08T15:30:00+00:00",
+        startedAt: "2026-12-08T15:30:00Z",
         status: "complete",
         startTicker: null,
         nextTicker: null,
@@ -131,10 +131,14 @@ export function run(partial: Partial<ScanRun> = {}): ScanRun {
   };
 }
 
+/** On, repeating a pinned filter (D-29). */
 export const schedule: ScanSchedule = {
   enabled: true,
   intervalMinutes: 15,
-  nextRunAt: "2026-12-08T15:45:00+00:00",
+  paused: false,
+  filter: { version: 1, cash: 25000, maxSharePrice: 150, ruleSetId: 2, entry: { minDelta: 0.25 } },
+  filterPinnedAt: "2026-12-07T14:30:00Z",
+  nextRunAt: "2026-12-08T15:45:00Z",
   running: false,
 };
 

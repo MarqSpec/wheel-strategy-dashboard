@@ -542,7 +542,7 @@ public sealed class BacktestEngineTests
     {
         var market = TwoCycles() with
         {
-            Dividends = [new BacktestDividend { Underlying = Ticker, ExDate = Feb21, Cash = 0.50m }],
+            Dividends = [new BacktestDividend { Underlying = Ticker, ExDate = Feb21, Cash = 0.50m, Feed = "synthetic" }],
         };
 
         var result = BacktestEngine.Run(Inputs(20_000m), market);
@@ -625,7 +625,7 @@ public sealed class BacktestEngineTests
             Put(Jan6, 100m, Feb7, 3.00m, -0.28m),
             Call(Feb10, 102m, Mar14, 1.50m, 0.25m),
         ],
-        [new BacktestDividend { Underlying = Ticker, ExDate = new DateOnly(2025, 2, 20), Cash = 0.50m }]);
+        [new BacktestDividend { Underlying = Ticker, ExDate = new DateOnly(2025, 2, 20), Cash = 0.50m, Feed = "synthetic" }]);
 
     private static BacktestUnderlyingBar Day(DateOnly date, decimal close, string ticker = Ticker) => new()
     {
@@ -636,6 +636,7 @@ public sealed class BacktestEngineTests
         Low = close,
         Close = close,
         Freshness = DataFreshness.Simulated,
+        Feed = BacktestDataSettings.DefaultFeed,
     };
 
     private static BacktestOptionBar Put(DateOnly date, decimal strike, DateOnly expiry, decimal close, decimal delta,
@@ -659,5 +660,6 @@ public sealed class BacktestEngineTests
             ImpliedVolatility = 0.30m,
             Delta = delta,
             Freshness = DataFreshness.Simulated,
+            Feed = BacktestDataSettings.DefaultFeed,
         };
 }

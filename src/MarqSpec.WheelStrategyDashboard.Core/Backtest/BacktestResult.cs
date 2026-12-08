@@ -17,7 +17,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Backtest;
 /// <param name="TradingDays">How many sessions the run covered: the equity curve's sample size.</param>
 /// <param name="DataFrom">The first session with data; null when there was none.</param>
 /// <param name="DataTo">The last session with data; null when there was none.</param>
-/// <param name="Assumptions">Every assumption the simulation applied, in plain words (FR-14).</param>
+/// <param name="Assumptions">Every assumption the simulation applied, in plain words (FR-14.6).</param>
 public sealed record BacktestResult(
     IReadOnlyList<SimulatedCycle> Cycles,
     IReadOnlyList<EquityPoint> Equity,

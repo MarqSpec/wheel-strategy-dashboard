@@ -5,16 +5,39 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Backtest;
 
 // reference: REQUIREMENTS.md FR-13, FR-14, D-10;
 
-/// <summary>The settings the backtest's market data is loaded and priced with; a run stores them with its result (FR-14).</summary>
+/// <summary>The cache-key feeds. A caller that does not name one uses <see cref="Synthetic"/>.</summary>
+public static class BacktestFeeds
+{
+    /// <summary>The key when the synthetic provider is the one serving, and the default when a caller names none.</summary>
+    public const string Synthetic = "synthetic";
+
+    /// <summary>
+    /// The key for Alpaca. <c>delayed_sip</c> reads the same historical bars as <c>sip</c>, so both use <c>sip</c>.
+    /// </summary>
+    public static string Alpaca(string stockFeed, string optionFeed)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(stockFeed);
+        ArgumentException.ThrowIfNullOrWhiteSpace(optionFeed);
+        var stock = stockFeed == "delayed_sip" ? "sip" : stockFeed;
+        return "alpaca:" + stock + "/" + optionFeed;
+    }
+}
+
+/// <summary>The settings the backtest's market data is loaded and priced with; a run stores them with its result (FR-14.6).</summary>
 /// <param name="RiskFreeRate">The continuous annual rate the IVs are solved at, as a fraction: 0.04 is 4%.</param>
 /// <param name="SpreadPercent">The bid-ask spread applied around each bar's close, in percent of the close (D-10).</param>
 /// <param name="StrikeBandPercent">How far from the underlying's close a strike may be for its contract to be loaded and used from that session on, in percent.</param>
-public sealed record BacktestDataSettings(decimal RiskFreeRate = 0.04m, decimal SpreadPercent = 5m, decimal StrikeBandPercent = 30m)
+/// <param name="Feed">The provider that served the bars: <c>synthetic</c>, or <c>alpaca:</c> and its stock and option feeds. A different feed is a different cache.</param>
+public sealed record BacktestDataSettings(
+    decimal RiskFreeRate = 0.04m, decimal SpreadPercent = 5m, decimal StrikeBandPercent = 30m, string Feed = BacktestFeeds.Synthetic)
 {
+    /// <summary>The feed a caller gets when it names none: the synthetic provider.</summary>
+    public const string DefaultFeed = BacktestFeeds.Synthetic;
+
     /// <summary>The spread applied to an option whose bar closed at <paramref name="mid"/>.</summary>
     public decimal SpreadOf(decimal mid) => mid * SpreadPercent / 100m;
 
-    /// <summary>The assumptions a run made on this data, in plain words, for its record (FR-14).</summary>
+    /// <summary>The assumptions a run made on this data, in plain words, for its record (FR-14.6).</summary>
     public IReadOnlyList<string> Assumptions(int maxDaysToExpiry) =>
     [
         string.Create(CultureInfo.InvariantCulture,
@@ -25,6 +48,8 @@ public sealed record BacktestDataSettings(decimal RiskFreeRate = 0.04m, decimal 
             $"Each contract is used from {maxDaysToExpiry} days before expiry, from the first session its strike was within {StrikeBandPercent:0.##}% of the underlying's close on."),
         "Today's session is not used: its bar is not final until the market closes.",
         "Prices are unadjusted for splits, and a contract adjusted after a split is not loaded.",
+        string.Create(CultureInfo.InvariantCulture,
+            $"Bars are cached for the {Feed} feed; a different feed is loaded on its own."),
     ];
 }
 
@@ -48,6 +73,12 @@ public sealed record BacktestData(IReadOnlyList<BacktestTickerData> Tickers, Dat
 
     /// <summary>The last session any ticker has; null when none has any.</summary>
     public DateOnly? DataTo => Tickers.Max(t => t.DataTo);
+
+    /// <summary>
+    /// What the cache held for each ticker's request, in <see cref="Tickers"/> order, read while the load still held
+    /// the ticker, so a later load at another rate cannot have rewritten it. A run simulates on these.
+    /// </summary>
+    public IReadOnlyList<BacktestHistory> Histories { get; init; } = [];
 }
 
 /// <summary>What the cache holds for one ticker's request (<see cref="BacktestDataLoader.ReadAsync"/>), decided by the request alone.</summary>

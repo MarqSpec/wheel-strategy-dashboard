@@ -84,6 +84,21 @@ public abstract class MarketDataProviderContract : IDisposable
     }
 
     [ProviderContractFact]
+    public async Task GetMarketCalendarAsync_ShouldListWeekdaySessionsInOrder_WhenTheNextFourWeeksAreRead()
+    {
+        var last = Today.AddDays(27);
+
+        var sessions = await Provider.GetMarketCalendarAsync(Today, last, CancellationToken.None);
+
+        sessions.Should().NotBeEmpty();
+        sessions.Select(s => s.Date).Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
+        sessions.Should().OnlyContain(s => s.Date >= Today && s.Date <= last
+            && s.Date.DayOfWeek != DayOfWeek.Saturday && s.Date.DayOfWeek != DayOfWeek.Sunday
+            && s.Open < s.Close && s.Close <= new TimeOnly(16, 0));
+        sessions.Should().AllSatisfy(s => ShouldBeLabelled(s.Provenance));
+    }
+
+    [ProviderContractFact]
     public async Task GetDailyBarsAsync_ShouldReturnOrderedSessionsInsideTheRange_WhenTheLastMonthIsRead()
     {
         var first = Today.AddDays(-30);
@@ -144,7 +159,7 @@ public abstract class MarketDataProviderContract : IDisposable
 
         var contracts = await Provider.GetOptionContractsAsync(ProbeTicker, first, last, CancellationToken.None);
 
-        contracts.Should().NotBeEmpty("the backtest reads which contracts existed (FR-13)");
+        contracts.Should().NotBeEmpty("the backtest reads which contracts existed (FR-13.1)");
         contracts.Should().OnlyContain(c => c.Underlying == ProbeTicker && c.Expiry >= first && c.Expiry <= last
             && c.Symbol.Expiry == c.Expiry && c.Symbol.Strike == c.Strike && c.Symbol.Right == c.Right && c.Strike > 0m);
         contracts.Select(c => c.Symbol).Should().OnlyHaveUniqueItems();

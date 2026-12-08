@@ -65,9 +65,13 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
         }
 
         var sequence = LegSequence.Resolve([request.FirstLeg], focus: 0);
+        // D-30: a new cycle takes the newest version of the set named and keeps it through later edits.
         var ruleSet = request.RuleSetId is { } ruleSetId
-            ? await db.SavedRuleSets.SingleOrDefaultAsync(r => r.Id == ruleSetId, cancellationToken)
-                ?? throw PositionsException.Validation("ruleSetId", "No saved rule set has that id.")
+            ? (await db.SavedRuleSets.ForNewWorkAsync(ruleSetId, cancellationToken)) switch
+            {
+                { RuleSet: { } chosen } => chosen,
+                { Error: var error } => throw PositionsException.Validation("ruleSetId", error ?? SavedRuleSetQueries.Unknown),
+            }
             : await DefaultRuleSetAsync(cancellationToken);
         var candidate = request.ScanCandidateId is { } candidateId
             ? await CandidateAsync(candidateId, underlying, cancellationToken)
@@ -137,7 +141,8 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
             }
 
             var now = clock.GetUtcNow();
-            Settle(cycle, [.. counted], LegSequence.Resolve([.. counted.Select(CycleViews.ToInput)]), acted: null);
+            var inputs = Inputs(cycle.Legs.Where(l => l.VoidedAt is null));
+            Settle(cycle, [.. counted], LegSequence.Resolve([.. counted.Select(l => inputs[l])]), acted: null);
             voided.Revisions.Add(LegRevision.Of(voided, LegChange.Voided, now, why));
             voided.VoidedAt = now;
             voided.VoidReason = why;
@@ -159,7 +164,7 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
 
             // The revision keeps the terms the leg had while void, before the cycle settles it again.
             var revision = LegRevision.Of(restored, LegChange.Restored, clock.GetUtcNow(), null);
-            Settle(cycle, counted, LegSequence.Resolve([.. counted.Select(CycleViews.ToInput)], focus), restored);
+            Settle(cycle, counted, LegSequence.Resolve(CycleViews.ToInputs(counted), focus), restored);
             restored.Revisions.Add(revision);
             restored.VoidedAt = null;
             restored.VoidReason = null;
@@ -242,13 +247,6 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
         return await ViewAsync(cycle, cancellationToken);
     }
 
-    /// <inheritdoc/>
-    public async Task<IReadOnlyList<RuleSetView>> ListRuleSetsAsync(CancellationToken cancellationToken)
-    {
-        var sets = await db.SavedRuleSets.AsNoTracking().OrderBy(r => r.Name).ToListAsync(cancellationToken);
-        return [.. sets.Select(r => new RuleSetView(r.Id, r.Name, r.Rules))];
-    }
-
     private IQueryable<WheelCycle> Cycles() =>
         db.WheelCycles.Include(c => c.Legs).Include(c => c.SavedRuleSet).Include(c => c.ScanCandidate);
 
@@ -283,7 +281,8 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
     private void Replace(WheelCycle cycle, Leg leg, LegInput input)
     {
         var filledAt = input.FilledAt.ToUniversalTime();
-        var others = cycle.Legs.Where(l => l != leg && l.VoidedAt is null).Select(l => (Leg: l, Input: CycleViews.ToInput(l)));
+        var stored = Inputs(cycle.Legs.Where(l => l.Id != 0 && l.VoidedAt is null));
+        var others = cycle.Legs.Where(l => l != leg && l.VoidedAt is null).Select(l => (Leg: l, Input: stored[l]));
         var ordered = others.Append((Leg: leg, Input: input with { FilledAt = filledAt }))
             .OrderBy(x => x.Input.FilledAt)
 
@@ -303,6 +302,15 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
         Store(legs, sequence, acted);
         db.Entry(cycle).Property(c => c.OpenedAt).CurrentValue = legs[0].FilledAt;
         cycle.ClosedAt = sequence.Summary.IsClosed ? legs[^1].FilledAt : null;
+    }
+
+    // Each stored leg's input, read in the order the legs were stored in, so a leg that settled every open contract
+    // keeps doing so once the cycle around it changes.
+    private static Dictionary<Leg, LegInput> Inputs(IEnumerable<Leg> legs)
+    {
+        var ordered = CycleViews.Ordered(legs);
+        var inputs = CycleViews.ToInputs(ordered);
+        return ordered.Select((leg, i) => (leg, i)).ToDictionary(x => x.leg, x => inputs[x.i]);
     }
 
     private static Leg LegOf(WheelCycle cycle, long legId) =>
@@ -382,7 +390,7 @@ public sealed class WheelCycleService(WheelDbContext db, ICyclePrices prices, Ti
         if (cycle.ClosedAt is null && cycle.VoidedAt is null)
         {
             var counted = CycleViews.Counted(cycle.Legs);
-            var summary = LegSequence.Resolve([.. counted.Select(CycleViews.ToInput)], counted.Count - 1).Summary;
+            var summary = LegSequence.Resolve(CycleViews.ToInputs(counted), counted.Count - 1).Summary;
             shown = await prices.GetAsync(
                 new CyclePriceRequest(cycle.Underlying, MarketDate.Of(cycle.OpenedAt), summary.OpenOption, cycle.ScanCandidate is null),
                 cancellationToken);

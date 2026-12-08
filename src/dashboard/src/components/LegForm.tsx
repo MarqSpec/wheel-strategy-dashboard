@@ -2,10 +2,11 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useFetcher } from "react-router";
 
 import { LEG_KINDS, type Cycle, type CycleLeg, type LegKind } from "../api/positions.ts";
+import type { RuleSetChoice } from "../api/scanner.ts";
 import { LEG_LABELS, fieldsFor, type LegFormResult } from "./legs.ts";
 import { isoToEastern } from "../format.ts";
 
-// Records a leg the user already traded at their broker, or corrects one (FR-8). Nothing is sent to a broker: the
+// Records a leg the user already traded at their broker, or corrects one (FR-8.1, FR-8.4). Nothing is sent to a broker: the
 // form only saves the record (D-8). The API checks the leg against the cycle; its errors are shown on the field
 // they name.
 
@@ -13,6 +14,7 @@ const FIELD_NAMES = [
   "kind",
   "cycleId",
   "underlying",
+  "ruleSetId",
   "strike",
   "expiry",
   "contracts",
@@ -31,12 +33,14 @@ interface A11y {
 
 interface Props {
   openCycles: readonly Cycle[];
+  /** The saved rule sets a new cycle picks from (FR-26); empty when the key cannot read them. */
+  ruleSets?: readonly RuleSetChoice[];
   /** The leg to correct; absent to record a new one. */
   editing?: { cycle: Cycle; leg: CycleLeg };
   onDone: () => void;
 }
 
-export function LegForm({ openCycles, editing, onDone }: Props) {
+export function LegForm({ openCycles, ruleSets = [], editing, onDone }: Props) {
   const fetcher = useFetcher<LegFormResult>();
   const id = useId();
   const [kind, setKind] = useState<LegKind>(editing?.leg.kind ?? "sellCashSecuredPut");
@@ -117,15 +121,38 @@ export function LegForm({ openCycles, editing, onDone }: Props) {
       )}
 
       {!editing && cycleId === "new" && field("underlying", "Underlying", (a) => <input {...a} name="underlying" autoComplete="off" />)}
+      {!editing &&
+        cycleId === "new" &&
+        // The cycle keeps the version it opens with, whatever later edits save (D-30).
+        field(
+          "ruleSetId",
+          "Rule set",
+          (a) => (
+            <select {...a} name="ruleSetId" defaultValue={String(ruleSets.find((r) => r.name === "Default")?.id ?? "")}>
+              {!ruleSets.some((r) => r.name === "Default") && <option value="">Default</option>}
+              {ruleSets.map((r) => (
+                <option key={r.id} value={String(r.id)}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          ),
+        )}
       {shown.strike &&
         field("strike", "Strike", (a) => <input {...a} name="strike" type="number" step="0.01" defaultValue={leg?.strike} />)}
       {shown.expiry && field("expiry", "Expiry", (a) => <input {...a} name="expiry" type="date" defaultValue={leg?.expiry} />)}
       {shown.contracts &&
-        field(
-          "contracts",
-          "Contracts",
-          (a) => <input {...a} name="contracts" type="number" step="1" defaultValue={leg?.contracts ?? 1} />,
-        )}
+        (shown.contractsOptional
+          ? field(
+              "contracts",
+              "Contracts settled (blank for every open contract)",
+              (a) => <input {...a} key="settled" name="contracts" type="number" step="1" min="1" defaultValue={leg?.contracts} />,
+            )
+          : field(
+              "contracts",
+              "Contracts",
+              (a) => <input {...a} key="traded" name="contracts" type="number" step="1" defaultValue={leg?.contracts ?? 1} />,
+            ))}
       {shown.premiumPerShare &&
         field(
           "premiumPerShare",

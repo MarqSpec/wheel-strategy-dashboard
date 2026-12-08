@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
-import { ApiError, hasApiKey, setApiKey } from "../api/client.ts";
+import { markKeySubmitted, takeKeySubmitted } from "../api/apiKey.ts";
+import { ApiError, setApiKey, type Call } from "../api/client.ts";
 import { getHistory, type HistoryQuery, type HistoryView } from "../api/history.ts";
 
 // The History tab's loader and action: the measures for the ticker and dates in the address, so a filtered
@@ -44,27 +45,25 @@ export function checkQuery(query: HistoryQuery): Record<string, string[]> {
 }
 
 export async function historyLoader({ request }: LoaderFunctionArgs): Promise<HistoryData> {
-  if (!hasApiKey()) {
-    return { kind: "needs-key" };
-  }
   const query = queryOf(new URL(request.url));
+  // Every read of this one run answers the key this tab's form just submitted, if it did.
+  const call = { signal: request.signal, keySubmitted: takeKeySubmitted("history") };
   try {
     const found = checkQuery(query);
     if (Object.keys(found).length > 0) {
-      return await refused(query, found, request.signal);
+      return await refused(query, found, call);
     }
     try {
-      const view = await getHistory(query, request.signal);
+      const view = await getHistory(query, call);
       return { kind: "history", query, tickers: view.tickers, view, fieldErrors: {}, thinBelow: view.thinBelow };
     } catch (error) {
       if (error instanceof ApiError && error.category === "Validation") {
-        return await refused(query, error.fieldErrors, request.signal);
+        return await refused(query, error.fieldErrors, call);
       }
       throw error;
     }
   } catch (error) {
-    if (error instanceof ApiError && (error.category === "Unauthorized" || error.category === "Forbidden")) {
-      setApiKey(null);
+    if (error instanceof ApiError && error.category === "Unauthorized") {
       return { kind: "needs-key", message: error.message };
     }
     throw error;
@@ -75,9 +74,9 @@ export async function historyLoader({ request }: LoaderFunctionArgs): Promise<Hi
 async function refused(
   query: HistoryQuery,
   fieldErrors: Readonly<Record<string, readonly string[]>>,
-  signal: AbortSignal,
+  call: Call,
 ): Promise<HistoryData> {
-  const overall = await getHistory({ ticker: "", from: "", to: "" }, signal);
+  const overall = await getHistory({ ticker: "", from: "", to: "" }, call);
   return { kind: "history", query, tickers: overall.tickers, view: null, fieldErrors, thinBelow: overall.thinBelow };
 }
 
@@ -86,6 +85,7 @@ export async function historyAction({ request }: ActionFunctionArgs): Promise<nu
   if (form.get("intent") === "api-key") {
     const key = form.get("apiKey");
     setApiKey(typeof key === "string" ? key : null);
+    markKeySubmitted("history");
   }
   return null;
 }

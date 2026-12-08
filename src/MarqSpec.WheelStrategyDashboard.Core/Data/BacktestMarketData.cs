@@ -4,7 +4,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data;
 
 // reference: REQUIREMENTS.md FR-13, D-10;
 // The backtest's cache of historical market data: read from the provider once per ticker and date range, and read
-// back from here by every later run (FR-13). Prices are unadjusted, as the provider gives them.
+// back from here by every later run (FR-13.1). Prices are unadjusted, as the provider gives them.
 
 /// <summary>One session of an underlying the backtest has loaded.</summary>
 public sealed class BacktestUnderlyingBar
@@ -32,11 +32,14 @@ public sealed class BacktestUnderlyingBar
 
     /// <summary>Whether the bar was live, delayed or simulated (FR-17).</summary>
     public DataFreshness Freshness { get; init; }
+
+    /// <summary>The provider that served the bar: <c>synthetic</c>, or <c>alpaca:</c> and the stock and option feeds.</summary>
+    public required string Feed { get; init; }
 }
 
 /// <summary>
-/// One traded session of an option contract the backtest has loaded, with the implied volatility and delta solved
-/// from its close (FR-13). A session the contract did not trade has no row; a bar whose IV is unknown keeps it null.
+/// One session of an option contract the backtest has asked for, with the implied volatility and delta solved
+/// from its close (FR-13.4, FR-13.5). A session with no trade is stored so it is not asked for again, and its IV stays null.
 /// </summary>
 public sealed class BacktestOptionBar
 {
@@ -70,8 +73,12 @@ public sealed class BacktestOptionBar
     /// <summary>The underlying's close the same session, which the IV was solved against.</summary>
     public decimal UnderlyingClose { get; set; }
 
-    /// <summary>The continuous annual risk-free rate the IV was solved at, as a fraction: a request at another rate reads none of these bars.</summary>
-    public decimal RiskFreeRate { get; set; }
+    /// <summary>
+    /// The continuous annual risk-free rate the IV was solved at, as a fraction: a request at another rate reads none of
+    /// these bars. Null when History or the scanner stored the bar and no IV was solved, so a backtest at any rate,
+    /// 0 included, solves the bar again rather than read it.
+    /// </summary>
+    public decimal? RiskFreeRate { get; set; }
 
     /// <summary>Implied volatility, as a fraction; null when it did not converge or the bar had no trades.</summary>
     public decimal? ImpliedVolatility { get; set; }
@@ -81,9 +88,15 @@ public sealed class BacktestOptionBar
 
     /// <summary>Whether the bar was live, delayed or simulated (FR-17).</summary>
     public DataFreshness Freshness { get; set; }
+
+    /// <summary>The provider that served the bar: <c>synthetic</c>, or <c>alpaca:</c> and the stock and option feeds.</summary>
+    public required string Feed { get; set; }
+
+    /// <summary>True when the session had no trade. The row only records that the day was already read, so a later gap does not ask again.</summary>
+    public bool NoTrade { get; set; }
 }
 
-/// <summary>A cash dividend of an underlying the backtest has loaded.</summary>
+/// <summary>A cash dividend of an underlying the backtest has loaded, for the feed that reported it.</summary>
 public sealed class BacktestDividend
 {
     /// <summary>The dividend's key.</summary>
@@ -97,12 +110,16 @@ public sealed class BacktestDividend
 
     /// <summary>Cash per share; a special dividend counts too.</summary>
     public decimal Cash { get; init; }
+
+    /// <summary>The provider that reported it: <c>synthetic</c>, or <c>alpaca:</c> and the stock and option feeds. Another feed is a different dividend.</summary>
+    public required string Feed { get; init; }
 }
 
 /// <summary>
 /// One load of one ticker's history into the cache: which sessions it covers and with which settings, so a later
 /// request inside a range already loaded with the same or wider settings reads the cache and calls no provider. A load
-/// is one range loaded in date order: a request that runs on past it extends it.
+/// is one contiguous range loaded for one feed: a later request fetches only the dates no matching load covers
+/// and merges them into that range.
 /// </summary>
 public sealed class BacktestDataLoad
 {
@@ -124,8 +141,15 @@ public sealed class BacktestDataLoad
     /// <summary>How far from the underlying's close a strike could be, at some session in its contract's days, and still be loaded, in percent of the close.</summary>
     public decimal StrikeBandPercent { get; init; }
 
-    /// <summary>The risk-free rate the IVs were solved at, as a fraction.</summary>
-    public decimal RiskFreeRate { get; init; }
+    /// <summary>
+    /// The risk-free rate the IVs were solved at, as a fraction. Null on a sessions-only load, which History and the
+    /// scanner write with 0 days to expiry and a 0 band: it covers the underlying's sessions and no options, so no
+    /// backtest matches it.
+    /// </summary>
+    public decimal? RiskFreeRate { get; init; }
+
+    /// <summary>The provider that served the load: <c>synthetic</c>, or <c>alpaca:</c> and the stock and option feeds. Another feed is not a match.</summary>
+    public required string Feed { get; init; }
 
     /// <summary>When the load ran (UTC).</summary>
     public DateTimeOffset LoadedAt { get; init; }

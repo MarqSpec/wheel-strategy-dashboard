@@ -3,7 +3,7 @@ using MarqSpec.WheelStrategyDashboard.Core.Wheel;
 namespace MarqSpec.WheelStrategyDashboard.Core.Data;
 
 /// <summary>
-/// One recorded event of a Wheel cycle (FR-8). Every leg stores its option's underlying, strike, expiry, right,
+/// One recorded event of a Wheel cycle (FR-8.1). Every leg stores its option's underlying, strike, expiry, right,
 /// contracts, premium per share, fees and fill time (NFR-4); an assignment or called-away leg names the option
 /// that was assigned, and a shares-sold leg stores its sale price per share as the strike, its shares as
 /// contracts of 100, the call right and the sale's date as the expiry, as a called-away leg would. The kinds

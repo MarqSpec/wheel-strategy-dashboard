@@ -200,4 +200,54 @@ public sealed class LegSequenceTests
             .Which.Errors.Should().ContainKey("salePricePerShare")
             .WhoseValue.Should().Equal(message);
     }
+
+    // the settled contracts are netted, and the rest stays open, still opened by the put.
+    [Fact]
+    public void Resolve_ShouldNetTheSettledContractsAndKeepPointingAtThePut_WhenAPutIsAssignedInPart()
+    {
+        var sequence = LegSequence.Resolve(
+        [
+            Put(contracts: 3),
+            new LegInput(LegKind.Assignment, March2.AddDays(18), 1m, Contracts: 1),
+            new LegInput(LegKind.Expire, March2.AddDays(18), 0m),
+        ], focus: 2);
+
+        sequence.Legs[1].Contracts.Should().Be(1);
+        sequence.Legs[1].Net.Should().Be(-11_001m);
+        sequence.Legs[2].Contracts.Should().Be(2);
+        sequence.Legs[2].ReplacesIndex.Should().Be(0);
+        sequence.Summary.SharesHeld.Should().Be(100);
+        sequence.Summary.OpenOption.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(LegKind.Assignment)]
+    [InlineData(LegKind.Expire)]
+    [InlineData(LegKind.CalledAway)]
+    public void Resolve_ShouldRefuseOnContracts_WhenASettlingLegNamesFewerThanOne(LegKind kind)
+    {
+        var act = () => LegSequence.Resolve([Put(), new LegInput(kind, March2.AddDays(18), 0m, Contracts: 0)], focus: 1);
+
+        act.Should().Throw<PositionsException>().Which.Errors.Should().ContainKey("contracts");
+    }
+
+    [Theory]
+    [InlineData(LegKind.Assignment)]
+    [InlineData(LegKind.Expire)]
+    public void Resolve_ShouldRefuseOnContracts_WhenALegSettlesMoreThanAreOpen(LegKind kind)
+    {
+        var act = () => LegSequence.Resolve([Put(contracts: 2), new LegInput(kind, March2.AddDays(18), 0m, Contracts: 3)], focus: 1);
+
+        act.Should().Throw<PositionsException>().Which.Errors["contracts"]
+            .Should().Equal("Only 2 contract(s) are open; the leg cannot settle 3.");
+    }
+
+    [Fact]
+    public void Resolve_ShouldRefuseOnContracts_WhenABuyBackSettlesMoreThanAreOpen()
+    {
+        var act = () => LegSequence.Resolve(
+            [Put(contracts: 2), new LegInput(LegKind.BuyToClose, March2.AddDays(5), 0m, 3, BuyBackPerShare: 0.50m)], focus: 1);
+
+        act.Should().Throw<PositionsException>().Which.Errors.Should().ContainKey("contracts");
+    }
 }

@@ -6,6 +6,16 @@ namespace MarqSpec.WheelStrategyDashboard.Providers;
 /// <summary>A US stock or ETF the provider marks optionable (FR-1). Index options are never listed.</summary>
 public sealed record OptionableAsset(Ticker Ticker, string Name, string Exchange, Provenance Provenance);
 
+/// <summary>
+/// One day the US market trades, from the provider's calendar (FR-4, D-29): its regular open and close on the New York
+/// clock. A holiday has no session, and an early close is a <paramref name="Close"/> before 16:00.
+/// </summary>
+/// <param name="Date">The session's New York date.</param>
+/// <param name="Open">The regular open, New York time.</param>
+/// <param name="Close">The regular close, New York time.</param>
+/// <param name="Provenance">Where the calendar came from, and when it was read.</param>
+public sealed record MarketSession(DateOnly Date, TimeOnly Open, TimeOnly Close, Provenance Provenance);
+
 /// <summary>The latest quote and trade for a stock or ETF.</summary>
 /// <param name="Ticker">The stock or ETF.</param>
 /// <param name="Bid">Best bid per share; null when the vendor gave no quote.</param>

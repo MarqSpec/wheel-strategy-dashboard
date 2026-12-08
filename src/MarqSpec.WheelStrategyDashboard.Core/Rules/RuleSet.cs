@@ -18,13 +18,24 @@ public sealed record RuleSet
     public Cutoffs Cutoffs { get; init; } = new();
 
     /// <summary>Every way the rule set is inconsistent, as a sentence each; empty when it is valid.</summary>
-    public IReadOnlyList<string> Validate()
+    public IReadOnlyList<string> Validate() => [.. FieldErrors().Select(e => e.Message)];
+
+    /// <summary>
+    /// Every way the rule set is inconsistent, each keyed by the camelCase path of the field it is about
+    /// (<c>entry.minDelta</c>, <c>cutoffs.stopLossMultiple</c>, or <c>entry</c> / <c>cutoffs</c> when one is missing);
+    /// empty when it is valid.
+    /// </summary>
+    public IReadOnlyList<(string Field, string Message)> FieldErrors()
     {
         if (Entry is null || Cutoffs is null)
         {
-            return ["A rule set needs both its entry rules and its cutoffs."];
+            return [(Entry is null ? "entry" : "cutoffs", "A rule set needs both its entry rules and its cutoffs.")];
         }
 
-        return [.. Entry.Errors(), .. Cutoffs.Errors()];
+        return
+        [
+            .. Entry.Errors().Select(e => ("entry." + e.Field, e.Message)),
+            .. Cutoffs.Errors().Select(e => ("cutoffs." + e.Field, e.Message)),
+        ];
     }
 }

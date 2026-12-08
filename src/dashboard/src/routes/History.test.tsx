@@ -46,20 +46,22 @@ function panel(name: string) {
 }
 
 describe("History", () => {
-  it("should ask for the API key when none has been entered", async () => {
+  it("should ask for the API key when the API answers 401", async () => {
     setApiKey(null);
+    serveHistory(() => new HttpResponse(null, { status: 401 }));
     renderHistory();
 
     expect(await screen.findByLabelText("API key")).toBeInTheDocument();
   });
 
-  it("should ask for the key again with the API's reason when the key lacks the permission", async () => {
+  it("should keep the key and show the error when the key lacks the permission", async () => {
     setApiKey(KEY);
     serveHistory(() => HttpResponse.json({ title: "Forbidden" }, { status: 403 }));
     renderHistory();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("this API key does not hold the permission");
-    expect(screen.getByLabelText("API key")).toBeInTheDocument();
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+    expect(localStorage.getItem("wheel-strategy-dashboard.api-key")).toBe(KEY);
   });
 
   it("should show every measure with its sample size when the measures are read", async () => {
@@ -148,6 +150,43 @@ describe("History", () => {
     expect(inputs).toHaveTextContent("Formula121.00 ÷ 6,000.00 × 365 ÷ 40");
     expect(inputs).toHaveTextContent("Feesnot taken off: the return is before fees");
     expect(inputs).toHaveTextContent("ScanCandidate 812, quoted 2026-10-16 10:15 ET");
+  });
+
+  it("should show the longest outcome label on the rate chart without clipping it", async () => {
+    setApiKey(KEY);
+    serveHistory();
+    renderHistory();
+
+    const picks = await screen.findByRole("region", { name: /^Scan candidates followed to expiry/ });
+    const label = within(picks)
+      .getAllByText("Would have hit a cutoff first")
+      .find((node) => node.classList.contains("rate-label"));
+    expect(label).toBeDefined();
+    expect(label?.closest("svg")).toBeNull();
+    expect(label?.textContent).toBe("Would have hit a cutoff first");
+    expect(getComputedStyle(label as HTMLElement).overflow).toBe("visible");
+  });
+
+  it("should draw the rate charts when the fixture has closed cycles and followed puts", async () => {
+    setApiKey(KEY);
+    serveHistory();
+    renderHistory();
+
+    expect(await screen.findByRole("img", { name: "Assignment rate by delta at entry" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Share of scan candidates followed to expiry" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "How often each cutoff fired" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^UMBR/ })).toBeInTheDocument();
+  });
+
+  // a cycle assigned or called away before its option's expiry is marked on its row.
+  it("should mark a cycle's row when it had an early assignment", async () => {
+    setApiKey(KEY);
+    serveHistory();
+    renderHistory();
+
+    const table = within(await screen.findByRole("region", { name: /^Projected against realized return/ }));
+    expect(within(table.getByRole("row", { name: /^TYRL/ })).getByText("early assignment")).toBeInTheDocument();
+    expect(within(table.getByRole("row", { name: /^UMBR/ })).queryByText("early assignment")).not.toBeInTheDocument();
   });
 
   it("should say why a realized return is missing when the cycle opened and closed the same day", async () => {
@@ -301,13 +340,14 @@ describe("History", () => {
   });
 
   it("should word nothing as an edge, a grade, a forecast or advice in the empty, error and key states", async () => {
-    serveHistory(() => emptyHistory(3));
+    serveHistory(() => new HttpResponse(null, { status: 401 }));
     const key = renderHistory();
     await screen.findByLabelText("API key");
     expect(shownWords(key.container)).not.toMatch(ADVICE);
     key.unmount();
 
     setApiKey(KEY);
+    serveHistory(() => emptyHistory(3));
     const empty = renderHistory();
     await screen.findByRole("heading", { name: "Nothing to measure yet" });
     expect(shownWords(empty.container)).not.toMatch(ADVICE);

@@ -4,7 +4,9 @@ import { ApiError } from "../api/client.ts";
 import type { CutoffKind, CutoffRate, HistoryQuery, HistoryView, LinkedCycle, PutOutcome } from "../api/history.ts";
 import { ApiKeyForm } from "../components/ApiKeyForm.tsx";
 import { ScoreInputs } from "../components/ScoreInputs.tsx";
+import { RateChart } from "../charts/RateChart.tsx";
 import { dollars, marketDate, marketDateTime, percent, price, signedDollars, signedPercent } from "../format.ts";
+import { useShellFreshness } from "../useShellFreshness.tsx";
 import "./History.css";
 import type { HistoryData } from "./historyData.ts";
 
@@ -47,7 +49,7 @@ export function HistoryError() {
         : "Something went wrong.";
   return (
     <main className="history">
-      <h1>History</h1>
+      <h1 className="page-title">History</h1>
       <div className="error" role="alert">
         <p>
           <strong>The measures couldn&apos;t be loaded</strong>
@@ -144,19 +146,6 @@ function Filter({
   );
 }
 
-function Freshness({ view }: { view: HistoryView }) {
-  const notLive = view.freshness.filter((f) => f !== "live");
-  return (
-    <p className="freshness">
-      {notLive.map((freshness) => (
-        <span key={freshness}>
-          <strong className="badge">{freshness.toUpperCase()}</strong> paths ·{" "}
-        </span>
-      ))}
-      {notLive.length === 0 ? "Measured" : "measured"} {marketDateTime(view.measuredAt)}
-    </p>
-  );
-}
 
 function ProjectedCell({ cycle }: { cycle: LinkedCycle }) {
   const projected = percent(cycle.projectedAnnualizedReturn);
@@ -228,7 +217,18 @@ function ProjectedVsRealized({ view }: { view: HistoryView["projectedVsRealized"
           <tbody>
             {view.cycles.map((cycle) => (
               <tr key={cycle.cycleId}>
-                <th scope="row">{cycle.underlying}</th>
+                <th scope="row">
+                  {cycle.underlying}
+                  {/* */}
+                  {cycle.earlyAssignment && (
+                    <>
+                      {" "}
+                      <span className="early-mark" title="Assigned or called away before the option's expiry">
+                        early assignment
+                      </span>
+                    </>
+                  )}
+                </th>
                 <td>{marketDate(cycle.closedAt)}</td>
                 <td>
                   <ProjectedCell cycle={cycle} />
@@ -263,7 +263,15 @@ function Assignment({ view }: { view: HistoryView["assignment"] }) {
       {view.buckets.length === 0 ? (
         <p className="note">No put with a delta at entry has reached a known expiry in this range.</p>
       ) : (
-        <table>
+        <>
+          <RateChart
+            title="Assignment rate by delta at entry"
+            rows={view.buckets.map((bucket) => ({
+              label: `${bucket.from.toFixed(2)}–${bucket.to.toFixed(2)}`,
+              rate: bucket.rate,
+            }))}
+          />
+          <table>
           <thead>
             <tr>
               <th scope="col">Delta at entry</th>
@@ -294,6 +302,7 @@ function Assignment({ view }: { view: HistoryView["assignment"] }) {
             ))}
           </tbody>
         </table>
+        </>
       )}
     </section>
   );
@@ -313,6 +322,10 @@ function Picks({ view }: { view: HistoryView["picks"] }) {
         {count.format(view.notYetFollowed)} not yet followed
         {view.unknown > 0 && <> · {count.format(view.unknown)} with no close near expiry</>}
       </p>
+      <RateChart
+        title="Share of scan candidates followed to expiry"
+        rows={view.outcomes.map((row) => ({ label: OUTCOME_LABELS[row.outcome], rate: row.share }))}
+      />
       <table>
         <thead>
           <tr>
@@ -364,6 +377,10 @@ function Cutoffs({ view }: { view: HistoryView["cutoffs"] }) {
         Scanned puts followed under their rule sets · n = {count.format(view.sampleSize)} · price change over the
         following {view.followingDays} trading days
       </p>
+      <RateChart
+        title="How often each cutoff fired"
+        rows={view.cutoffs.map((row) => ({ label: CUTOFF_LABELS[row.kind], rate: row.rate ?? 0 }))}
+      />
       <table>
         <thead>
           <tr>
@@ -430,21 +447,28 @@ function Empty({ waiting, filtered }: { waiting: number; filtered: boolean }) {
 
 export function History() {
   const data = useLoaderData<HistoryData>();
+  const view = data.kind === "history" ? data.view : null;
+  const badges = view?.freshness.filter((freshness) => freshness !== "live") ?? [];
+  const freshness = useShellFreshness(
+    badges,
+    view === null
+      ? null
+      : `${badges.length === 0 ? "Measured" : "paths · measured"} ${marketDateTime(view.measuredAt)}`,
+  );
 
   if (data.kind === "needs-key") {
     return (
       <main className="history">
-        <h1>History</h1>
+        <h1 className="page-title">History</h1>
         <ApiKeyForm message={data.message} />
       </main>
     );
   }
 
-  const { view } = data;
   return (
     <main className="history">
-      <h1>History</h1>
-      {view !== null && <Freshness view={view} />}
+      <h1 className="page-title">History</h1>
+      {freshness}
       <Filter
         query={data.query}
         tickers={data.tickers}

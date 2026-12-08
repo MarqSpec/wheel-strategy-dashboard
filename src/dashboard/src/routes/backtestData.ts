@@ -3,13 +3,15 @@ import { redirect, type ActionFunctionArgs, type LoaderFunctionArgs } from "reac
 import {
   cancelBacktest,
   getBacktest,
+  isFinishingConflict,
   listBacktests,
   startBacktest,
   type BacktestRequest,
   type BacktestRunSummary,
   type BacktestRunView,
 } from "../api/backtest.ts";
-import { ApiError, hasApiKey, setApiKey } from "../api/client.ts";
+import { markKeySubmitted, takeKeySubmitted } from "../api/apiKey.ts";
+import { ApiError, setApiKey } from "../api/client.ts";
 import { listRuleSets, type RuleSetChoice } from "../api/scanner.ts";
 
 // The Backtest tab's loader and action: the run in the address (`?run=`), else the newest, with the past runs
@@ -146,15 +148,14 @@ export function runIdOf(url: URL): number | null {
 }
 
 export async function backtestLoader({ request }: LoaderFunctionArgs): Promise<BacktestData> {
-  if (!hasApiKey()) {
-    return { kind: "needs-key" };
-  }
   const asked = runIdOf(new URL(request.url));
+  // Every read of this one run answers the key this tab's form just submitted, if it did.
+  const call = { signal: request.signal, keySubmitted: takeKeySubmitted("backtest") };
   try {
     const [runs, ruleSets] = await Promise.all([
-      listBacktests(request.signal),
+      listBacktests(call),
       // The rule sets are a Positions route; a key that holds only backtest permissions runs the default.
-      listRuleSets(request.signal).catch((error: unknown) => {
+      listRuleSets(call).catch((error: unknown) => {
         if (error instanceof ApiError && error.category === "Forbidden") {
           return [];
         }
@@ -166,7 +167,7 @@ export async function backtestLoader({ request }: LoaderFunctionArgs): Promise<B
     let missing: number | null = null;
     if (id !== null) {
       try {
-        run = await getBacktest(id, request.signal);
+        run = await getBacktest(id, call);
       } catch (error) {
         if (!(error instanceof ApiError && error.category === "NotFound")) {
           throw error;
@@ -176,8 +177,7 @@ export async function backtestLoader({ request }: LoaderFunctionArgs): Promise<B
     }
     return { kind: "backtest", run, missing, runs, ruleSets };
   } catch (error) {
-    if (error instanceof ApiError && (error.category === "Unauthorized" || error.category === "Forbidden")) {
-      setApiKey(null);
+    if (error instanceof ApiError && error.category === "Unauthorized") {
       return { kind: "needs-key", message: error.message };
     }
     throw error;
@@ -199,6 +199,7 @@ export async function backtestAction({ request }: ActionFunctionArgs): Promise<B
   if (intent === "api-key") {
     const key = form.get("apiKey");
     setApiKey(typeof key === "string" ? key : null);
+    markKeySubmitted("backtest");
     return null;
   }
 
@@ -207,6 +208,10 @@ export async function backtestAction({ request }: ActionFunctionArgs): Promise<B
     try {
       await cancelBacktest(runId);
     } catch (error) {
+      // A run that had started to store how it ended is not stopped: say so beside the run, which ends as stored.
+      if (isFinishingConflict(error)) {
+        return { message: error.message, fieldErrors: {}, values: {} };
+      }
       // A run that ended meanwhile is shown as it ended.
       if (!(error instanceof ApiError && error.category === "Conflict")) {
         const refused = refusal(error, {});

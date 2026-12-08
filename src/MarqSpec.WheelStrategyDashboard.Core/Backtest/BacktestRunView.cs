@@ -30,7 +30,7 @@ public sealed record BacktestRequest(
 /// <summary>Which part of a run is going.</summary>
 public enum BacktestStep
 {
-    /// <summary>Loading the tickers' history, or reading it from the cache (FR-13).</summary>
+    /// <summary>Loading the tickers' history, or reading it from the cache (FR-13.1).</summary>
     Loading,
 
     /// <summary>Replaying the Wheel over it.</summary>

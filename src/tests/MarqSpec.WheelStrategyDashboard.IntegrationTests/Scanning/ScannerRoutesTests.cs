@@ -113,6 +113,46 @@ public class ScannerRoutesTests(ScannerServerFixture fixture) : IClassFixture<Sc
         (await JsonAsync(response)).GetProperty("errors").TryGetProperty("cash", out _).Should().BeTrue();
     }
 
+    // A field name escaping a lone surrogate parses as JSON but is not text; it is refused as a 400 under `body`, not a
+    // 500. 
+    [Theory]
+    [InlineData("""{"\uD800":1,"version":1,"cash":1000}""")]
+    [InlineData("""{"version":1,"cash":1000,"entry":{"\uDC00":1}}""")]
+    public async Task StartScan_ShouldRefuseTheBody_WhenAFieldNameEscapesALoneSurrogate(string body)
+    {
+        using var response = await SendAsync(HttpMethod.Post, "/api/scanner/runs", fixture.RunnerKey, body);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var errors = (await JsonAsync(response)).GetProperty("errors");
+        errors.EnumerateObject().Select(e => e.Name).Should().Equal("body");
+        errors.GetProperty("body")[0].GetString().Should().Be("The body holds a lone surrogate (\\uD800 to \\uDFFF with no pair), which is not text.");
+    }
+
+    // The body is UTF-8 and one leading byte-order mark is ignored, as ScanFilterDocument.Parse ignores it, so a
+    // document reads the same over HTTP and from its text: with one mark it parses (refused only for the rule set it
+    // names, so nothing is scanned), with two it does not, and a UTF-16 mark does not switch the encoding (D-25).
+    [Theory]
+    [InlineData("utf-8", 0, "ruleSetId")]
+    [InlineData("utf-8", 1, "ruleSetId")]
+    [InlineData("utf-8", 2, "body")]
+    [InlineData("utf-16", 1, "body")]
+    public async Task StartScan_ShouldIgnoreOneLeadingByteOrderMark_AsParseDoes(string encoding, int marks, string refusedField)
+    {
+        const string document = """{"version":1,"cash":1000,"ruleSetId":987654321}""";
+        var text = new string('\uFEFF', marks) + document;
+        var bytes = encoding == "utf-8" ? Encoding.UTF8.GetBytes(text) : Encoding.Unicode.GetBytes(text);
+        using var client = new HttpClient { BaseAddress = fixture.Server.BaseAddress };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/scanner/runs") { Content = new ByteArrayContent(bytes) };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.Add("X-Api-Key", fixture.RunnerKey);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await JsonAsync(response)).GetProperty("errors").EnumerateObject().Select(e => e.Name).Should().Equal(refusedField);
+    }
+
     // A filter document is a few hundred bytes, so the route reads at most 16 KiB of body: a body of exactly 16 KiB is
     // read and checked, one byte more is refused under `body`, whether its length is declared or it comes chunked.
     [Theory]
@@ -181,6 +221,7 @@ public class ScannerRoutesTests(ScannerServerFixture fixture) : IClassFixture<Sc
         var schedule = await JsonAsync(response);
         schedule.GetProperty("enabled").GetBoolean().Should().BeFalse();
         schedule.GetProperty("intervalMinutes").GetInt32().Should().Be(15);
+        schedule.GetProperty("paused").GetBoolean().Should().BeFalse();
         schedule.GetProperty("nextRunAt").ValueKind.Should().Be(JsonValueKind.Null);
     }
 

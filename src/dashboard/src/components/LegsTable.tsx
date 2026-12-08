@@ -3,7 +3,7 @@ import { marketDate, price, signedDollars } from "../format.ts";
 import { LEG_LABELS, legName } from "./legs.ts";
 import { RestoreButton } from "./VoidForm.tsx";
 
-// A cycle's legs as recorded by hand (FR-8), for an open cycle's card and a closed cycle's row alike. A leg marked
+// A cycle's legs as recorded by hand (FR-8.1), for an open cycle's card and a closed cycle's row alike. A leg marked
 // void stays in the table, flagged and struck through, with a restore; the others offer a void, and an edit where
 // the caller takes one.
 
@@ -17,6 +17,18 @@ function contractText(leg: CycleLeg): string {
     default:
       return `${leg.expiry} ${price(leg.strike)} ${leg.right === "put" ? "P" : "C"}`;
   }
+}
+
+// An assignment or called away filled before the option's expiry: accepted, and marked.
+function EarlyMark({ expiry }: { expiry: string }) {
+  return (
+    <>
+      {" "}
+      <span className="early-mark" title={`Filled before the option's expiry, ${expiry}`}>
+        early
+      </span>
+    </>
+  );
 }
 
 function premiumText(leg: CycleLeg): string {
@@ -63,7 +75,10 @@ export function LegsTable({ cycle, caption, onVoidLeg, onEditLeg }: Props) {
           leg.voidedAt === null ? (
             <tr key={leg.id}>
               <td>{marketDate(leg.filledAt)}</td>
-              <td>{LEG_LABELS[leg.kind]}</td>
+              <td>
+                {LEG_LABELS[leg.kind]}
+                {leg.early && <EarlyMark expiry={leg.expiry} />}
+              </td>
               <td>{contractText(leg)}</td>
               <td>{leg.contracts}</td>
               <td>{premiumText(leg)}</td>
@@ -86,7 +101,8 @@ export function LegsTable({ cycle, caption, onVoidLeg, onEditLeg }: Props) {
             <tr key={leg.id} className="void">
               <td>{marketDate(leg.filledAt)}</td>
               <td>
-                <del>{LEG_LABELS[leg.kind]}</del> <strong>VOID</strong>
+                <del>{LEG_LABELS[leg.kind]}</del>
+                {leg.early && <EarlyMark expiry={leg.expiry} />} <strong>VOID</strong>
                 {leg.voidReason !== null && (
                   <>
                     {" · "}

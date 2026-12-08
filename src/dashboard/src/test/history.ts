@@ -3,7 +3,7 @@ import type { HistoryView } from "../api/history.ts";
 // Synthetic History measures for the component tests, shaped as GET /api/history/ answers. Every ticker and figure is
 // made up.
 
-const measuredAt = "2026-12-08T15:15:00+00:00";
+const measuredAt = "2026-12-08T15:15:00Z";
 
 /** Measures over three closed cycles (thin) and 1,284 followed puts. */
 export function history(partial: Partial<HistoryView> = {}): HistoryView {
@@ -22,10 +22,10 @@ export function history(partial: Partial<HistoryView> = {}): HistoryView {
         {
           cycleId: 31,
           underlying: "UMBR",
-          openedAt: "2026-10-16T14:40:00+00:00",
-          closedAt: "2026-11-13T20:00:00+00:00",
+          openedAt: "2026-10-16T14:40:00Z",
+          closedAt: "2026-11-13T20:00:00Z",
           scanCandidateId: 812,
-          quotedAt: "2026-10-16T14:15:00+00:00",
+          quotedAt: "2026-10-16T14:15:00Z",
           projectedAnnualizedReturn: 0.184,
           projectedPremiumPerShare: 1.21,
           projectedCollateral: 6000,
@@ -34,14 +34,15 @@ export function history(partial: Partial<HistoryView> = {}): HistoryView {
           profit: 105.84,
           capital: 6000,
           daysHeld: 28,
+          earlyAssignment: false,
         },
         {
           cycleId: 30,
           underlying: "WAYN",
-          openedAt: "2026-10-01T14:40:00+00:00",
-          closedAt: "2026-10-30T20:00:00+00:00",
+          openedAt: "2026-10-01T14:40:00Z",
+          closedAt: "2026-10-30T20:00:00Z",
           scanCandidateId: 790,
-          quotedAt: "2026-10-01T14:15:00+00:00",
+          quotedAt: "2026-10-01T14:15:00Z",
           projectedAnnualizedReturn: 0.21,
           projectedPremiumPerShare: 1.06,
           projectedCollateral: 4500,
@@ -50,14 +51,15 @@ export function history(partial: Partial<HistoryView> = {}): HistoryView {
           profit: 0,
           capital: 4500,
           daysHeld: 0,
+          earlyAssignment: false,
         },
         {
           cycleId: 29,
           underlying: "TYRL",
-          openedAt: "2026-08-28T14:40:00+00:00",
-          closedAt: "2026-09-25T20:00:00+00:00",
+          openedAt: "2026-08-28T14:40:00Z",
+          closedAt: "2026-09-25T20:00:00Z",
           scanCandidateId: 701,
-          quotedAt: "2026-08-28T14:15:00+00:00",
+          quotedAt: "2026-08-28T14:15:00Z",
           projectedAnnualizedReturn: 0.169,
           projectedPremiumPerShare: 1.3,
           projectedCollateral: 8000,
@@ -66,6 +68,7 @@ export function history(partial: Partial<HistoryView> = {}): HistoryView {
           profit: -25.78,
           capital: 8000,
           daysHeld: 28,
+          earlyAssignment: true,
         },
       ],
     },

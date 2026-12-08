@@ -118,7 +118,7 @@ browser tests; these are not installed yet.
 
 - Routes are grouped per use case with `MapGroup` (`/api/scanner`, `/api/positions` and `/api/rules`,
   `/api/history`, `/api/backtest`), each requiring the permission its use case needs
-  ([`REQUIREMENTS.md`](REQUIREMENTS.md) §2). Every group is built; `/api/rules` serves only its `GET` so far. Path
+  ([`REQUIREMENTS.md`](REQUIREMENTS.md) §2). Every group is built; `/api/rules` reads under `positions:read` and writes under `rules:write`. Path
   segments are lower-case kebab-case nouns; JSON properties are camelCase.
 - Every endpoint declares `WithName`, `WithSummary`, `WithDescription`, and `Produces<T>`/`ProducesProblem` for
   every status it returns.
@@ -132,7 +132,7 @@ browser tests; these are not installed yet.
 ### 4.3 Errors
 
 - A categorized failure is an RFC 9457 problem response: `Validation` → 400, `NotFound` → 404, `NotAllowed` → 403,
-  `Unavailable` → 503 (an illegal Wheel transition is a `Validation` failure, FR-8). Domain exceptions map to it in
+  `Unavailable` → 503 (an illegal Wheel transition is a `Validation` failure, FR-8.2). Domain exceptions map to it in
   one place. The message states the category and what to do, and carries no secret, sensitive data or stack trace.
 - A missing or unknown API key is 401 and a key without the permission 403; neither says which keys exist (NFR-1).
 - Any other exception escaping an endpoint is a bug: it is logged with its type, and the fix is to categorize it.
@@ -216,7 +216,7 @@ that reproduces it. The critical paths carry high-rigour suites, with every bran
 API-key authentication and the permission check on every route (NFR-1); the absence of any order path (D-8, FR-18);
 the Wheel money math, meaning collateral and the budget fit, premium net of fees, cost basis, breakeven and
 annualized return (FR-2, FR-11); the cutoff evaluation that says a rule has fired (FR-9); the backtest fill model
-and its determinism (FR-14, NFR-5); and the freshness label on every market value, since `DELAYED` shown as `LIVE`
+and its determinism (FR-14.4, FR-14.5, NFR-5); and the freshness label on every market value, since `DELAYED` shown as `LIVE`
 misleads the user (FR-17).
 
 ### 8.1 Unit tests
@@ -300,12 +300,13 @@ These are the checks a build server should gate on:
 - **API keys**, each holding a set of permissions ([`REQUIREMENTS.md`](REQUIREMENTS.md) §2, NFR-1). Every request
   presents its key in the `X-Api-Key` header; the header sent twice is refused. Keys come from the environment
   (`ApiKeys__Keys__<n>__*`, [`DEPLOYMENT.md`](DEPLOYMENT.md) §3), are held in memory only as SHA-256 hashes and
-  compared in constant time. **Deny by default:** a fallback policy requires a key on every endpoint, each route
-  declares its permission with `RequirePermission(ApiPermission.…)` (`Api/Auth/ApiKeyAuthExtensions.cs`), only
-  `/metrics` is anonymous, and a unit test fails on any other endpoint that names no permission. There is no
+  compared in constant time. With no key configured the API serves without one, in every environment (D-18). **When a key is configured, deny by default:** a fallback policy requires that key on every endpoint, each route
+  declares its permission with `RequirePermission(ApiPermission.…)` (`Api/Auth/ApiKeyAuthExtensions.cs`), no
+  endpoint is anonymous (`/metrics` needs `metrics:read`, D-24), and a unit test fails on any endpoint that names no
+  permission and is not on its reviewed list. There is no
   sign-in, OAuth, SSO or MFA, and no identity provider.
 - **Environments:** locally, compose runs the same images that ship. With no Alpaca key the API runs the synthetic
-  provider (UC-5, FR-16). With no API key configured it refuses to start, in every environment. Staging and
+  provider (UC-5, FR-16). With no API key configured it serves without one, in every environment, and logs a warning naming the environment (D-18). Staging and
   production are not running yet; when they are, they run the same image by version, and only staging is seeded,
   with synthetic data.
 

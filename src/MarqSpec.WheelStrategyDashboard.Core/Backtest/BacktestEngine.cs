@@ -40,7 +40,7 @@ public static class BacktestEngine
         return new Simulation(inputs, market).Run();
     }
 
-    /// <summary>The engine's own assumptions, in plain words, for the run's record (FR-14).</summary>
+    /// <summary>The engine's own assumptions, in plain words, for the run's record (FR-14.6).</summary>
     public static IReadOnlyList<string> Assumptions(FillModel fill)
     {
         ArgumentNullException.ThrowIfNull(fill);

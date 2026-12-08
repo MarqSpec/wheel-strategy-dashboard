@@ -285,15 +285,153 @@ public class CycleSummaryTests
     }
 
     [Fact]
-    public void Of_ShouldThrow_WhenABuyBackDoesNotMatchTheOpenContracts()
+    public void Of_ShouldThrow_WhenABuyBackSettlesMoreContractsThanAreOpen()
     {
-        var act = () => CycleSummary.Of(
+        var ok = CycleSummary.TryOf(
         [
             CycleLeg.SellCashSecuredPut(50m, March, 2, 1.00m, 0m),
-            CycleLeg.BuyToClose(1, pricePerShare: 0.50m, fees: 0m),
+            CycleLeg.BuyToClose(3, pricePerShare: 0.50m, fees: 0m),
+        ], out _, out var error);
+
+        ok.Should().BeFalse();
+        error.Should().Be("The leg settles more contracts than are open.");
+    }
+
+    // Partial settlement: a leg settles the contracts it names and the rest stay open on the same terms.
+    // Hand-checked: 3 × 50 P at 1.20 less $3 fees is $357 net; 1 assigned is 100 shares for $5,000, so cost basis is
+    // (5,000 − 357) ÷ 100 = 46.43, and the 2 left open keep the put's strike, expiry and premium.
+    [Fact]
+    public void Of_ShouldHoldSharesAndTheRestOfThePut_WhenOneOfThreePutsIsAssigned()
+    {
+        var summary = CycleSummary.Of(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.20m, 3m),
+            CycleLeg.Assignment(fees: 0m, contracts: 1),
         ]);
 
-        act.Should().Throw<ArgumentException>().WithParameterName("legs");
+        summary.Should().BeEquivalentTo(new
+        {
+            NetPremium = 357m,
+            SharesHeld = 100,
+            SharesAssigned = 100,
+            OpenOption = new OpenOption(OptionRight.Put, 50m, March, 2, 1.20m),
+            CostBasis = 46.43m,
+            Breakeven = 46.43m,
+            IsClosed = false,
+            RealizedProfit = (decimal?)null,
+        });
+    }
+
+    // Hand-checked: after the 2 left expire, a 52 C at 0.80 less $1 adds $79, so net is $436 and cost basis
+    // (5,000 − 436) ÷ 100 = 45.64; called away at 52 brings $5,200, so profit is 436 + 5,200 − 5,000 = $636.
+    [Fact]
+    public void Of_ShouldRealizeEveryPremiumOverTheAssignedShares_WhenTheRestOfAPartlyAssignedPutExpires()
+    {
+        List<CycleLeg> legs =
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.20m, 3m),
+            CycleLeg.Assignment(fees: 0m, contracts: 1),
+            CycleLeg.Expire(),
+            CycleLeg.SellCoveredCall(52m, April, 1, 0.80m, 1m),
+        ];
+
+        var holding = CycleSummary.Of(legs);
+        var closed = CycleSummary.Of([.. legs, CycleLeg.CalledAway(fees: 0m)]);
+
+        holding.CostBasis.Should().Be(45.64m);
+        holding.OpenOption.Should().Be(new OpenOption(OptionRight.Call, 52m, April, 1, 0.80m));
+        closed.IsClosed.Should().BeTrue();
+        closed.RealizedProfit.Should().Be(636m);
+    }
+
+    // Hand-checked: 3 × 50 P at 1.00 is $300; 1 bought back at 0.40 costs $40, so net is $260 over the 2 still open:
+    // breakeven 50 − 260 ÷ 200 = 48.70.
+    [Fact]
+    public void Of_ShouldLeaveTheRestOpenAndSpreadNetPremiumOverIt_WhenOneOfThreePutsIsBoughtBack()
+    {
+        var summary = CycleSummary.Of(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.00m, 0m),
+            CycleLeg.BuyToClose(1, pricePerShare: 0.40m, fees: 0m),
+        ]);
+
+        summary.NetPremium.Should().Be(260m);
+        summary.OpenOption.Should().Be(new OpenOption(OptionRight.Put, 50m, March, 2, 1.00m));
+        summary.Breakeven.Should().Be(48.70m);
+        summary.IsClosed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Of_ShouldKeepTheRestOfTheCallOpen_WhenOneOfTwoCallsIsCalledAway()
+    {
+        var summary = CycleSummary.Of(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 2, 1.00m, 0m),
+            CycleLeg.Assignment(fees: 0m),
+            CycleLeg.SellCoveredCall(52m, April, 2, 0.50m, 0m),
+            CycleLeg.CalledAway(fees: 0m, contracts: 1),
+        ]);
+
+        summary.SharesHeld.Should().Be(100);
+        summary.OpenOption.Should().Be(new OpenOption(OptionRight.Call, 52m, April, 1, 0.50m));
+        summary.IsClosed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Of_ShouldCloseTheCycle_WhenTheLastOpenContractsExpireByCount()
+    {
+        var summary = CycleSummary.Of(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.00m, 0m),
+            CycleLeg.BuyToClose(1, pricePerShare: 0.40m, fees: 0m),
+            CycleLeg.Expire(contracts: 2),
+        ]);
+
+        summary.IsClosed.Should().BeTrue();
+        summary.RealizedProfit.Should().Be(260m);
+    }
+
+    [Theory]
+    [InlineData(LegKind.Assignment, "The leg settles more contracts than are open.")]
+    [InlineData(LegKind.Expire, "The leg settles more contracts than are open.")]
+    [InlineData(LegKind.Roll, "The leg's contracts do not match the open option's.")]
+    public void Of_ShouldRefuse_WhenALegSettlesOrRollsADifferentCountThanTheRuleAllows(LegKind kind, string expected)
+    {
+        var leg = kind switch
+        {
+            LegKind.Assignment => CycleLeg.Assignment(fees: 0m, contracts: 3),
+            LegKind.Expire => CycleLeg.Expire(contracts: 3),
+            _ => CycleLeg.Roll(1, buyBackPerShare: 0.50m, newStrike: 48m, newExpiry: April, newPremiumPerShare: 1.00m, fees: 0m),
+        };
+
+        CycleSummary.TryOf([CycleLeg.SellCashSecuredPut(50m, March, 2, 1.00m, 0m), leg], out _, out var error).Should().BeFalse();
+        error.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Of_ShouldRefuseACoveredCall_WhilePartOfThePutIsOpen()
+    {
+        CycleSummary.TryOf(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.00m, 0m),
+            CycleLeg.Assignment(fees: 0m, contracts: 1),
+            CycleLeg.SellCoveredCall(52m, April, 1, 0.50m, 0m),
+        ], out _, out var error).Should().BeFalse();
+
+        error.Should().Be("A covered call is sold while another option is open.");
+    }
+
+    [Fact]
+    public void Of_ShouldRefuseASaleOfTheShares_WhilePartOfThePutIsOpen()
+    {
+        CycleSummary.TryOf(
+        [
+            CycleLeg.SellCashSecuredPut(50m, March, 3, 1.00m, 0m),
+            CycleLeg.Assignment(fees: 0m, contracts: 1),
+            CycleLeg.SharesSold(51m, fees: 0m),
+        ], out _, out var error).Should().BeFalse();
+
+        error.Should().Be("The shares are sold while part of the put is open; settle it first.");
     }
 
     [Fact]

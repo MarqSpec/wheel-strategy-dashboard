@@ -103,7 +103,7 @@ public sealed class RoundTripTests(MigratedDatabaseFixture database)
         loaded.OpenInterest.Should().BeNull();
     }
 
-    // A roll that changes strike and expiry, an assignment of the rolled put, then a covered call (FR-8).
+    // A roll that changes strike and expiry, an assignment of the rolled put, then a covered call (FR-8.1).
     [Fact]
     public async Task WheelCycle_ShouldRoundTripItsLegsAndTheirLinks_WhenSaved()
     {

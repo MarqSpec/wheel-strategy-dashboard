@@ -1,3 +1,4 @@
+using MarqSpec.WheelStrategyDashboard.Core.Backtest;
 using MarqSpec.WheelStrategyDashboard.Core.Data;
 using MarqSpec.WheelStrategyDashboard.Core.Positions;
 using MarqSpec.WheelStrategyDashboard.Core.Rules;
@@ -20,7 +21,9 @@ public sealed partial class ScanService(
     IMarketDataProvider market,
     TimeProvider clock,
     ILogger<ScanService> logger,
-    ScanOptions? options = null)
+    ScanOptions? options = null,
+    BacktestDataLoader? cache = null,
+    BacktestDataSettings? cacheSettings = null)
 {
     private readonly ScanOptions _options = options ?? ScanOptions.Default;
 
@@ -35,10 +38,10 @@ public sealed partial class ScanService(
         EntryRules entry;
         if (filter.RuleSetId is { } id)
         {
-            var saved = await db.SavedRuleSets.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
-            if (saved is null)
+            var choice = await db.SavedRuleSets.AsNoTracking().ForNewWorkAsync(id, cancellationToken);
+            if (choice.RuleSet is not { } saved)
             {
-                errors["ruleSetId"] = ["No saved rule set has that id."];
+                errors["ruleSetId"] = [choice.Error ?? SavedRuleSetQueries.Unknown];
                 return errors;
             }
 
@@ -46,8 +49,8 @@ public sealed partial class ScanService(
         }
         else
         {
-            entry = (await db.SavedRuleSets.AsNoTracking().SingleOrDefaultAsync(r => r.Name == DefaultRuleSet.Name, cancellationToken))
-                ?.Rules.Entry ?? RuleSet.Default.Entry;
+            entry = (await DefaultRuleSet.NewestAsync(db.SavedRuleSets.AsNoTracking(), cancellationToken))?.Rules.Entry
+                ?? RuleSet.Default.Entry;
         }
 
         if (filter.Entry?.Validate(entry) is { Count: > 0 } contradictions)
@@ -62,8 +65,11 @@ public sealed partial class ScanService(
     public async Task<ScanRun> StartAsync(ScanFilter filter, ScanTrigger trigger, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        // D-30: the run takes the newest version of the set named. The scheduled job repeats a filter it was not
+        // asked to check again, so a set archived since keeps its scans running on that version.
         var ruleSet = filter.RuleSetId is { } id
-            ? await db.SavedRuleSets.SingleAsync(r => r.Id == id, cancellationToken)
+            ? (await db.SavedRuleSets.ForNewWorkAsync(id, cancellationToken, allowArchived: true)).RuleSet
+                ?? throw new InvalidOperationException(SavedRuleSetQueries.Unknown)
             : await DefaultRuleSet.FindOrAddAsync(db, clock, cancellationToken);
         var run = new ScanRun
         {
@@ -252,16 +258,6 @@ public sealed partial class ScanService(
             .Include(r => r.Candidates)
             .SingleOrDefaultAsync(r => r.Id == runId, cancellationToken);
 
-    /// <summary>The filter of the newest run, which the scheduled scan reuses; null before any run.</summary>
-    public async Task<ScanFilter?> LastFilterAsync(CancellationToken cancellationToken)
-    {
-        var json = await db.ScanRuns.AsNoTracking()
-            .OrderByDescending(r => r.StartedAt).ThenByDescending(r => r.Id)
-            .Select(r => r.FilterJson)
-            .FirstOrDefaultAsync(cancellationToken);
-        return json is null ? null : ScanFilterDocument.Parse(json).Filter;
-    }
-
     // The view of `run`, its list made from `runs` (newest first, `run` among them): each ticker from the newest run
     // that read it.
     private static ScanRunView View(ScanRun run, IReadOnlyList<ScanRun> runs)
@@ -423,8 +419,12 @@ public sealed partial class ScanService(
 
     private async Task<IReadOnlyList<ClosePoint>> ClosesAsync(Ticker ticker, DateOnly asOf, CancellationToken cancellationToken)
     {
-        // 90 sessions fit in about 130 calendar days; take two weeks more for holidays.
-        var bars = await market.GetDailyBarsAsync(ticker, asOf.AddDays(-(_options.Closes * 7 / 5) - 14), asOf, cancellationToken);
+        // 90 sessions fit in about 130 calendar days; take two weeks more for holidays. Completed sessions come from
+        // the backtest cache; today's bar stays on the provider (D-21).
+        var first = asOf.AddDays(-(_options.Closes * 7 / 5) - 14);
+        var bars = cache is not null && cacheSettings is not null
+            ? await cache.ReadDailyBarsAsync(ticker, first, asOf, cacheSettings.Feed, cancellationToken)
+            : await market.GetDailyBarsAsync(ticker, first, asOf, cancellationToken);
         return [.. bars.TakeLast(_options.Closes).Select(b => new ClosePoint(b.Date, b.Close))];
     }
 
@@ -432,8 +432,10 @@ public sealed partial class ScanService(
         DateOnly asOf, CancellationToken cancellationToken)
     {
         var first = asOf.AddDays(-_options.LiquidityDays);
-        var volumes = (await market.GetOptionBarsAsync(contract.Symbol, first, asOf, cancellationToken))
-            .ToDictionary(b => b.Date, b => (long?)b.Volume);
+        var optionBars = cache is not null && cacheSettings is not null
+            ? await cache.ReadOptionBarsAsync(contract.Symbol, first, asOf, cacheSettings.Feed, cancellationToken)
+            : await market.GetOptionBarsAsync(contract.Symbol, first, asOf, cancellationToken);
+        var volumes = optionBars.ToDictionary(b => b.Date, b => (long?)b.Volume);
 
         // Open interest and spread have no history at the vendor: the scans that showed this put kept them.
         var since = MarketDate.AtNewYork(first, TimeSpan.Zero).ToUniversalTime();

@@ -6,7 +6,7 @@ namespace MarqSpec.WheelStrategyDashboard.Api.Positions;
 // reference: CONVENTIONS.md §4.3;
 /// <summary>
 /// The one place a <see cref="PositionsException"/> becomes an RFC 9457 problem: a validation failure (an illegal
-/// Wheel transition included, FR-8) is 400 with its field errors, a missing record 404.
+/// Wheel transition included, FR-8.2) is 400 with its field errors, a missing record 404.
 /// </summary>
 public sealed class PositionsExceptionHandler : IExceptionHandler
 {

@@ -4,7 +4,7 @@ import { useFetcher } from "react-router";
 import { MAX_VOID_REASON } from "../api/positions.ts";
 import type { LegFormResult } from "./legs.ts";
 
-// Marks a mistaken leg or cycle void (FR-8). Nothing is deleted: the record stays listed, flagged, and can be
+// Marks a mistaken leg or cycle void (FR-8.3). Nothing is deleted: the record stays listed, flagged, and can be
 // restored. The reason is optional; the API names any refusal, such as a later leg that needs this one.
 
 interface Props {

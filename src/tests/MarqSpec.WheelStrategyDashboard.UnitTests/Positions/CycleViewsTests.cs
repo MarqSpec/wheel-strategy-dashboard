@@ -13,7 +13,7 @@ public sealed class CycleViewsTests
     private static readonly DateOnly AsOf = new(2026, 3, 10);
     private static readonly SavedRuleSet Rules = new() { Id = 7, Name = "Default", Rules = RuleSet.Default };
 
-    private static Leg Put(long id = 1) => new()
+    private static Leg Put(long id = 1, int contracts = 1) => new()
     {
         Id = id,
         Kind = LegKind.SellCashSecuredPut,
@@ -21,7 +21,7 @@ public sealed class CycleViewsTests
         Strike = 110m,
         Expiry = March20,
         Right = OptionRight.Put,
-        Contracts = 1,
+        Contracts = contracts,
         PremiumPerShare = 2.00m,
         Fees = 0m,
         FilledAt = Opened,
@@ -150,4 +150,104 @@ public sealed class CycleViewsTests
         view.Prices.Should().Be(CyclePrices.None);
         view.Realized.Should().BeNull();
     }
+
+    // a settling leg that took every open contract keeps following the option; one that took part keeps its count.
+    [Fact]
+    public void ToInputs_ShouldSettleEveryOpenContract_WhenTheStoredLegSettledAllThatWasOpen()
+    {
+        var legs = new List<Leg>
+        {
+            Put(1, contracts: 3),
+            Settle(2, LegKind.Assignment, contracts: 1),
+            Settle(3, LegKind.Expire, contracts: 2),
+        };
+
+        var inputs = CycleViews.ToInputs(legs);
+
+        inputs.Select(i => i.Contracts).Should().Equal(3, 1, null);
+    }
+
+    [Fact]
+    public void ToInputs_ShouldKeepEveryContractCount_WhenNoSettlingLegFollows()
+    {
+        var inputs = CycleViews.ToInputs([Put(1, contracts: 2), Settle(2, LegKind.Assignment, contracts: 2)]);
+
+        inputs.Select(i => i.Contracts).Should().Equal(2, null);
+    }
+
+    [Fact]
+    public void Build_ShouldNetOnlyTheSettledContracts_WhenOneOfThreePutsIsAssigned()
+    {
+        var view = CycleViews.Build(
+            Cycle(Put(1, contracts: 3), Settle(2, LegKind.Assignment, contracts: 1)), CyclePrices.None, AsOf);
+
+        view.SharesHeld.Should().Be(100);
+        view.OpenOption.Should().BeEquivalentTo(new { Right = OptionRight.Put, Strike = 110m, Contracts = 2 });
+        view.Legs[1].Contracts.Should().Be(1);
+        view.Legs[1].Net.Should().Be(-11_000m);
+        view.Legs[1].ReplacesLegId.Should().Be(1);
+    }
+
+    private static Leg Settle(long id, LegKind kind, int contracts) => new()
+    {
+        Id = id,
+        Kind = kind,
+        Underlying = "SYN",
+        Strike = 110m,
+        Expiry = March20,
+        Right = OptionRight.Put,
+        Contracts = contracts,
+        Fees = 0m,
+        FilledAt = Opened.AddDays(id),
+        ReplacesLegId = 1,
+    };
+
+    // early is the New York fill date before the settled option's expiry; 03:00 UTC on the 20th is the 19th there.
+    [Theory]
+    [InlineData(LegKind.Assignment, "2026-03-20T03:00:00Z", true)]
+    [InlineData(LegKind.Assignment, "2026-03-20T15:00:00Z", false)]
+    [InlineData(LegKind.Assignment, "2026-03-23T15:00:00Z", false)]
+    [InlineData(LegKind.CalledAway, "2026-03-19T15:00:00Z", true)]
+    [InlineData(LegKind.Expire, "2026-03-10T15:00:00Z", false)]
+    [InlineData(LegKind.BuyToClose, "2026-03-10T15:00:00Z", false)]
+    public void IsEarly_ShouldMarkOnlyASettlementBeforeExpiry_WhenReadInNewYorkTime(LegKind kind, string filledAt, bool expected)
+    {
+        CycleViews.IsEarly(kind, DateTimeOffset.Parse(filledAt, System.Globalization.CultureInfo.InvariantCulture), March20)
+            .Should().Be(expected);
+    }
+
+    // Hand-checked: 110 P at 2.00 with no fees, assigned, is a cost basis of 108 on any date.
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(18, false)]
+    public void Build_ShouldMarkTheAssignmentByItsDateAndLeaveCostBasisAlone_WhenThePutIsAssigned(int day, bool early)
+    {
+        var view = CycleViews.Build(Cycle(Put(), Assigned(day)), CyclePrices.None, AsOf);
+
+        view.Legs[1].Early.Should().Be(early);
+        view.CostBasis.Should().Be(108m);
+        view.Breakeven.Should().Be(108m);
+    }
+
+    [Fact]
+    public void Build_ShouldMarkAVoidEarlyAssignment_WhenItIsShownAsStored()
+    {
+        var voided = Assigned(5);
+        voided.VoidedAt = Opened.AddDays(6);
+
+        CycleViews.Build(Cycle(Put(), voided), CyclePrices.None, AsOf).Legs[1].Early.Should().BeTrue();
+    }
+
+    private static Leg Assigned(int day) => new()
+    {
+        Id = 2,
+        Kind = LegKind.Assignment,
+        Underlying = "SYN",
+        Strike = 110m,
+        Expiry = March20,
+        Right = OptionRight.Put,
+        Contracts = 1,
+        FilledAt = Opened.AddDays(day),
+        ReplacesLegId = 1,
+    };
 }

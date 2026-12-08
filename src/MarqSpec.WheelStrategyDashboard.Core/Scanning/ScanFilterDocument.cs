@@ -17,6 +17,7 @@ public sealed record ScanFilterParse(ScanFilter? Filter, IReadOnlyDictionary<str
 public static class ScanFilterDocument
 {
     private const string Body = "body";
+    private const string LoneSurrogate = "The body holds a lone surrogate (\\uD800 to \\uDFFF with no pair), which is not text.";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -45,37 +46,68 @@ public static class ScanFilterDocument
     /// <summary>The document's JSON Schema (draft 2020-12), as checked in beside this file.</summary>
     public static string Schema => LoadedSchema.Value;
 
-    /// <summary>Reads a document, refusing it on every field that breaks the schema.</summary>
+    /// <summary>
+    /// Reads a document, refusing it on every field that breaks the schema, and under <c>body</c> when it is not JSON
+    /// or holds a lone surrogate, which is not text. One leading byte-order mark is ignored (D-25). It never throws on
+    /// its input.
+    /// </summary>
     public static ScanFilterParse Parse(string? json)
     {
         var errors = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        // One leading byte-order mark is not part of the document (RFC 8259 §8.1 lets a reader ignore it), so a
+        // filter read from a file saved with one reads the same here as over HTTP. A second one is not ignored (D-25).
+        if (json is not null && json.StartsWith('\uFEFF'))
+        {
+            json = json[1..];
+        }
+
         if (string.IsNullOrWhiteSpace(json))
         {
             return Refused(Body, "The body must be a ScanFilter JSON document.");
         }
 
+        JsonDocument document;
         try
         {
-            using var document = JsonDocument.Parse(json);
+            document = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return Refused(Body, "The body is not valid JSON.");
+        }
+        catch (ArgumentException)
+        {
+            // A lone surrogate in the text itself cannot be transcoded to UTF-8.
+            return Refused(Body, LoneSurrogate);
+        }
+
+        using (document)
+        {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 return Refused(Body, "The body must be a JSON object.");
             }
 
-            CheckShape(document.RootElement, RootFields, prefix: "", errors);
-            foreach (var name in Required.Where(n => !document.RootElement.TryGetProperty(n, out _)))
+            try
             {
-                Add(errors, name, "This field is required.");
-            }
+                CheckShape(document.RootElement, RootFields, prefix: "", errors);
+                foreach (var name in Required.Where(n => !document.RootElement.TryGetProperty(n, out _)))
+                {
+                    Add(errors, name, "This field is required.");
+                }
 
-            if (document.RootElement.TryGetProperty("entry", out var entry) && entry.ValueKind == JsonValueKind.Object)
-            {
-                CheckShape(entry, EntryFields, prefix: "entry.", errors);
+                if (document.RootElement.TryGetProperty("entry", out var entry) && entry.ValueKind == JsonValueKind.Object)
+                {
+                    CheckShape(entry, EntryFields, prefix: "entry.", errors);
+                }
             }
-        }
-        catch (JsonException)
-        {
-            return Refused(Body, "The body is not valid JSON.");
+            catch (InvalidOperationException)
+            {
+                // A field name escaping a lone surrogate (\uD800) parses, but it is not text, so it cannot be read
+                // to name the field. 
+                return Refused(Body, LoneSurrogate);
+            }
         }
 
         if (errors.Count > 0)

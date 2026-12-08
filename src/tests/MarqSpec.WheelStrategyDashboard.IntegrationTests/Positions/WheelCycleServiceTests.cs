@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MarqSpec.WheelStrategyDashboard.IntegrationTests.Positions;
 
-// reference: REQUIREMENTS.md FR-8 (integration tests cover a full cycle, a roll and a refused transition);
+// reference: REQUIREMENTS.md FR-8.1–FR-8.4 (FR-8.2: integration tests cover a full cycle, a roll and a refused transition);
 // The service against a real, migrated Postgres: legs are stored, read back in a new context, and refused
 // sequences change nothing. Prices come from a stub, since market data is not what is under test.
 [Collection(MigratedDatabaseGroup.Name)]
