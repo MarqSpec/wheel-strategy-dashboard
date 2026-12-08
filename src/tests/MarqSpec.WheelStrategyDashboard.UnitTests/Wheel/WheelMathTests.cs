@@ -183,6 +183,7 @@ public class WheelMathTests
         annualized.Should().Be(0.09935m);
     }
 
+    // reference: ARCHITECTURE.md D-27;
     [Fact]
     public void CoveredCallAnnualizedReturn_ShouldUseAssignmentStrikeAsCapital_WhenSharesWereAssigned()
     {

@@ -37,7 +37,7 @@
   <text x="305" y="261" class="h" text-anchor="middle">API  :5080</text>
   <text x="305" y="280" class="s" text-anchor="middle">ASP.NET Core</text>
   <text x="305" y="298" class="s" text-anchor="middle">X-Api-Key on every route</text>
-  <text x="305" y="316" class="s" text-anchor="middle">but /metrics</text>
+  <text x="305" y="316" class="s" text-anchor="middle">/metrics: metrics:read</text>
 
   <!-- Core -->
   <rect x="490" y="96" width="230" height="84" rx="8" class="box"/>

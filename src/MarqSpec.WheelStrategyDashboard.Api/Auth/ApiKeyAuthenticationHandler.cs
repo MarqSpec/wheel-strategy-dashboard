@@ -6,15 +6,18 @@ using Microsoft.Extensions.Options;
 namespace MarqSpec.WheelStrategyDashboard.Api.Auth;
 
 /// <summary>
-/// Authenticates the <c>X-Api-Key</c> header against <see cref="ApiKeyStore"/> (D-15). No header is no result
-/// (401 on any route that needs a key); an unknown key, or the header sent twice, fails (401). A missing and an
-/// unknown key get the same response, and no response, failure message or claim carries the key (NFR-1, NFR-2).
+/// Authenticates the <c>X-Api-Key</c> header against <see cref="ApiKeyStore"/> (D-15, D-18). No header is no
+/// result when a key is configured (401). When none is configured, no header is a local caller holding every
+/// permission, in every environment. That choice is the configuration, never a request header. An unknown key,
+/// or the header sent twice, fails (401) either way. A missing and an unknown key get the same response when a
+/// key is configured, and no response, failure message or claim carries the key (NFR-1, NFR-2).
 /// </summary>
 public sealed class ApiKeyAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    ApiKeyStore store) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    ApiKeyStore store,
+    IOptions<ApiKeyOptions> keyOptions) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     /// <summary>The authentication scheme's name.</summary>
     public const string SchemeName = "ApiKey";
@@ -31,7 +34,9 @@ public sealed class ApiKeyAuthenticationHandler(
         var values = Request.Headers[HeaderName];
         if (values.Count == 0 || (values.Count == 1 && string.IsNullOrEmpty(values[0])))
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return Task.FromResult(ApiKeyOptions.KeyIsRequired(keyOptions.Value)
+                ? AuthenticateResult.NoResult()
+                : AuthenticateResult.Success(LocalTicket()));
         }
 
         if (values.Count > 1)
@@ -49,6 +54,16 @@ public sealed class ApiKeyAuthenticationHandler(
         claims.AddRange(identity.Permissions.Select(p => new Claim(PermissionClaimType, p.ToWireName())));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
+    }
+
+    // A caller presents no key because none is configured. The name is not a secret; the claims are every
+    // permission REQUIREMENTS.md §2 defines.
+    private static AuthenticationTicket LocalTicket()
+    {
+        var claims = new List<Claim> { new(ClaimTypes.Name, "local") };
+        claims.AddRange(Enum.GetValues<ApiPermission>().Select(p => new Claim(PermissionClaimType, p.ToWireName())));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
+        return new AuthenticationTicket(principal, SchemeName);
     }
 
     /// <inheritdoc />

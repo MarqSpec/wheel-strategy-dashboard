@@ -1,64 +1,82 @@
-:root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+/* Greyscale layout shared by the tabs, after the design wireframes.
+   Layout and hierarchy, not a pixel copy. */
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+:root,
+[data-theme="wireframe"] {
+  --ink: #1f2328;
+  --ink-muted: #5c636b;
+  --line: #8c8c8c;
+  --line-soft: #dde1e6;
+  --fill: #f3f4f6;
+  --fill-strong: #e4e7eb;
+  --paper: #ffffff;
+  --flag: #6b6b6b;
+  --danger: #c62828;
+  --placeholder: #5c636b;
+  --simulated: #1f2328;
+  --on-simulated: #ffffff;
+  --badge-ink: var(--ink);
+  --badge-fill: var(--paper);
+  --badge-line: var(--ink);
+  /* D-23: a state that is not whole (PARTIAL, DELAYED) and the selection mark. Greyscale here: a dashed ink
+     outline for attention, ink for the mark. */
+  --attention: var(--ink);
+  --attention-style: dashed;
+  /* An attention KPI tile is drawn with a dashed ink border here, since its figure is ink like any other's
+     (Adam, 2026-12-07: "Add the dashed border"). */
+  --attention-tile-line: var(--attention);
+  --attention-tile-style: dashed;
+  --highlight: var(--ink);
+  --on-highlight: var(--paper);
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* Names the tab styles already use, pointed at the greyscale palette. */
+  --text: var(--ink-muted);
+  --text-h: var(--ink);
+  --bg: var(--paper);
+  --border: var(--line);
+  --code-bg: var(--fill);
+  --accent: var(--ink);
+  --accent-bg: var(--fill-strong);
+  --accent-border: var(--flag);
+  --sans: system-ui, "Segoe UI", sans-serif;
+  --heading: var(--sans);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  color: var(--ink);
+  background: var(--fill);
+  font: 13px/1.45 var(--sans);
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+/* Terminal uses the futures dashboard's Terminal palette (its data-theme="dark").
+   Body text, the SIMULATED badge and placeholders are 4.5:1 or better. */
+[data-theme="terminal"] {
+  --ink: #eef2f7;
+  --ink-muted: #c9d1dc;
+  --line: #646f83;
+  --line-soft: #232a38;
+  --fill: #0b0e14;
+  --fill-strong: #161b25;
+  --paper: #11151d;
+  --flag: #8b95a7;
+  --danger: #ef5350;
+  --placeholder: #8b95a7;
+  --simulated: #f9a825;
+  --on-simulated: #1d1600;
+  /* D-23: amber for attention, as the futures dashboard's warning; one blue for the mark and the bars. */
+  --attention: #f9a825;
+  --attention-style: solid;
+  /* Amber already marks an attention tile's figure here, so its border stays the plain tile line. */
+  --attention-tile-line: var(--line);
+  --attention-tile-style: solid;
+  --highlight: #5aa9ff;
+  --on-highlight: #0b0e14;
+  --sans: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+* {
   box-sizing: border-box;
 }
 
@@ -66,46 +84,240 @@ body {
   margin: 0;
 }
 
+#root {
+  min-height: 100svh;
+  text-align: start;
+  background: var(--fill);
+}
+
 h1,
-h2 {
+h2,
+h3 {
   font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
+  font-weight: 600;
+  color: var(--ink);
 }
 
 h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
+  font-size: 16px;
+  letter-spacing: 0;
   margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
 }
+
+/* The tab name is already in the shell. The heading stays for the page outline without taking a row. */
+h1.page-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+h2 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+
+h3 {
+  font-size: 13px;
+  margin: 12px 0 6px;
+}
+
 p {
   margin: 0;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+input,
+select,
+textarea {
+  background: var(--paper);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+/* One grid for the whole chart. Each row is display:contents so its label, bar and value
+   share these columns; a grid on the row would size the label to that row and stagger the bars. */
+.rate-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 6px;
+  align-items: center;
+  margin: 4px 0 10px;
+}
+
+.rate-row {
+  display: contents;
+}
+
+.rate-label {
+  color: var(--ink-muted);
+  font: 12px var(--mono);
+  overflow: visible;
+}
+
+.rate-track {
+  --value-gutter: 4.8ch;
+  position: relative;
+  min-width: 0;
+  height: 16px;
+}
+
+.rate-bar {
+  display: block;
+  width: calc(100% - var(--value-gutter));
+  height: 12px;
+}
+
+.rate-value {
+  position: absolute;
+  top: 0;
+  color: var(--ink-muted);
+  font: 12px var(--mono);
+  overflow: visible;
+  padding-left: 0.4ch;
+  white-space: nowrap;
+}
+
+.rate-bar rect {
+  fill: var(--ink);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+td,
+dd,
+input,
+select {
+  font-family: var(--mono);
+}
+
+a {
+  color: inherit;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px var(--badge-style, solid) var(--badge-line);
+  border-radius: 3px;
+  font: 600 11px/18px var(--mono);
+  letter-spacing: 0.03em;
+  color: var(--badge-ink);
+  background: var(--badge-fill);
+}
+
+/* Through the badge variables, so a route rule that paints .badge from them keeps the solid fill. */
+.badge--solid {
+  --badge-ink: var(--paper);
+  --badge-fill: var(--ink);
+  --badge-line: var(--ink);
+}
+
+[data-theme="terminal"] .badge--simulated {
+  --badge-ink: var(--on-simulated);
+  --badge-fill: var(--simulated);
+  --badge-line: var(--simulated);
+}
+
+/* Status chips (D-23): a state as a chip, not prose. Each variant paints from the theme's variables. */
+.chip {
+  white-space: nowrap;
+}
+
+.chip--attention {
+  --badge-ink: var(--attention);
+  --badge-line: var(--attention);
+  --badge-style: var(--attention-style);
+}
+
+.chip--negative {
+  --badge-ink: var(--danger);
+  --badge-line: var(--danger);
+}
+
+/* The KPI strip (D-23): tiles that wrap as the page narrows, two to a row below 760 px. */
+.kpi-strip dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.kpi-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.kpi-tile dt {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.kpi-tile dd {
+  margin: 0;
+}
+
+.kpi-tile .kpi-value {
+  font: 600 22px/1.2 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.kpi-tile .kpi-sub {
+  font: 12px var(--sans);
+  color: var(--ink-muted);
+}
+
+.kpi-tile--negative .kpi-value {
+  color: var(--danger);
+}
+
+.kpi-tile--attention {
+  border: 1px var(--attention-tile-style, solid) var(--attention-tile-line, var(--line));
+}
+
+.kpi-tile--attention .kpi-value {
+  color: var(--attention);
+}
+
+@media (max-width: 759px) {
+  .kpi-strip dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

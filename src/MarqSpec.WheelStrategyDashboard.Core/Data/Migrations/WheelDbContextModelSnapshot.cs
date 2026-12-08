@@ -23,6 +23,8 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.HasSequence("SavedRuleSetSetId");
+
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestCycle", b =>
                 {
                     b.Property<long>("Id")
@@ -87,6 +89,11 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.Property<int>("ContractCount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Feed")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<DateOnly>("FirstDate")
                         .HasColumnType("date");
 
@@ -107,7 +114,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.Property<int>("OptionBarCount")
                         .HasColumnType("integer");
 
-                    b.Property<decimal>("RiskFreeRate")
+                    b.Property<decimal?>("RiskFreeRate")
                         .HasPrecision(18, 6)
                         .HasColumnType("numeric(18,6)");
 
@@ -125,7 +132,10 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Underlying", "FirstDate");
+                    b.HasIndex("Underlying", "Feed", "FirstDate", "LastDate", "MaxDaysToExpiry", "StrikeBandPercent", "RiskFreeRate")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("Underlying", "Feed", "FirstDate", "LastDate", "MaxDaysToExpiry", "StrikeBandPercent", "RiskFreeRate"), false);
 
                     b.ToTable("BacktestDataLoad", (string)null);
                 });
@@ -145,6 +155,11 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.Property<DateOnly>("ExDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("Feed")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("Underlying")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -152,7 +167,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Underlying", "ExDate")
+                    b.HasIndex("Underlying", "ExDate", "Feed")
                         .IsUnique();
 
                     b.ToTable("BacktestDividend", (string)null);
@@ -180,6 +195,11 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.Property<DateOnly>("Expiry")
                         .HasColumnType("date");
 
+                    b.Property<string>("Feed")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("Freshness")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -189,12 +209,15 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                         .HasPrecision(18, 6)
                         .HasColumnType("numeric(18,6)");
 
+                    b.Property<bool>("NoTrade")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Right")
                         .IsRequired()
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
 
-                    b.Property<decimal>("RiskFreeRate")
+                    b.Property<decimal?>("RiskFreeRate")
                         .HasPrecision(18, 6)
                         .HasColumnType("numeric(18,6)");
 
@@ -221,7 +244,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     b.HasIndex("Underlying", "Date");
 
-                    b.HasIndex("Underlying", "Expiry", "Right", "Strike", "Date")
+                    b.HasIndex("Underlying", "Expiry", "Right", "Strike", "Date", "Feed")
                         .IsUnique();
 
                     b.ToTable("BacktestOptionBar", (string)null);
@@ -348,6 +371,11 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<string>("Feed")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("Freshness")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -372,7 +400,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Underlying", "Date")
+                    b.HasIndex("Underlying", "Date", "Feed")
                         .IsUnique();
 
                     b.ToTable("BacktestUnderlyingBar", (string)null);
@@ -603,6 +631,9 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -610,6 +641,14 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<long>("SetId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValueSql("nextval('\"SavedRuleSetSetId\"')");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
 
                     b.ComplexProperty(typeof(Dictionary<string, object>), "Rules", "MarqSpec.WheelStrategyDashboard.Core.Data.SavedRuleSet.Rules#RuleSet", b1 =>
                         {
@@ -673,10 +712,15 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name")
+                    b.HasIndex("Name");
+
+                    b.HasIndex("SetId", "Version")
                         .IsUnique();
 
-                    b.ToTable("SavedRuleSet", (string)null);
+                    b.ToTable("SavedRuleSet", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SavedRuleSet_Version", "\"Version\" >= 1");
+                        });
                 });
 
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.ScanCandidate", b =>
@@ -828,6 +872,31 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.HasIndex("StartedAt");
 
                     b.ToTable("ScanRun", (string)null);
+                });
+
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.ScanScheduleState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FilterJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("FilterPinnedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ScanScheduleState", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ScanScheduleState_OneRow", "\"Id\" = 1");
+                        });
                 });
 
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.WheelCycle", b =>

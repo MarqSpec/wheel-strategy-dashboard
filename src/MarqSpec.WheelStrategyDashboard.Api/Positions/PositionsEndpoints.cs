@@ -41,7 +41,7 @@ public static class PositionsEndpoints
         return services;
     }
 
-    /// <summary>Maps <c>/api/positions</c> and <c>/api/rules</c>.</summary>
+    /// <summary>Maps <c>/api/positions</c>.</summary>
     public static IEndpointRouteBuilder MapPositions(this IEndpointRouteBuilder app)
     {
         var positions = app.MapGroup("/api/positions").WithTags("Positions");
@@ -72,7 +72,8 @@ public static class PositionsEndpoints
             .WithSummary("Open a cycle with the cash-secured put that starts it.")
             .WithDescription(
                 "Records a put already sold at the broker; nothing is sent to the broker (D-8). `ruleSetId` omitted " +
-                "uses the default rule set. A wrong or missing term is refused on its field (`underlying`, `kind`, " +
+                "uses the default rule set; one given takes its set's newest version, which the cycle keeps through " +
+                "later edits, and an archived set is refused (D-30). A wrong or missing term is refused on its field (`underlying`, `kind`, " +
                 "`strike`, `expiry`, `contracts`, `premiumPerShare`, `fees`, `filledAt`, `ruleSetId`, `scanCandidateId`).")
             .Accepts<OpenCycleRequestBody>("application/json")
             .Produces<CycleView>(StatusCodes.Status201Created)
@@ -181,16 +182,6 @@ public static class PositionsEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .RequirePermission(ApiPermission.PositionsWrite);
 
-        app.MapGroup("/api/rules").WithTags("Rules")
-            .MapGet("/", ListRuleSetsAsync)
-            .WithName("ListRuleSets")
-            .WithSummary("List the saved rule sets.")
-            .WithDescription(
-                "Every saved rule set by name, with its entry rules and its four cutoffs (FR-11). The default rule " +
-                "set is saved when a cycle first opens without naming one.")
-            .Produces<IReadOnlyList<RuleSetView>>()
-            .RequirePermission(ApiPermission.PositionsRead);
-
         return app;
     }
 
@@ -268,10 +259,6 @@ public static class PositionsEndpoints
     private static async Task<Ok<CycleView>> LinkScanCandidateAsync(
         IWheelCycles cycles, long cycleId, ScanLinkRequest body, CancellationToken cancellationToken) =>
         TypedResults.Ok(await cycles.LinkScanCandidateAsync(cycleId, body.ScanCandidateId, cancellationToken));
-
-    private static async Task<Ok<IReadOnlyList<RuleSetView>>> ListRuleSetsAsync(
-        IWheelCycles cycles, CancellationToken cancellationToken) =>
-        TypedResults.Ok(await cycles.ListRuleSetsAsync(cancellationToken));
 
     private static LegInput Parse(LegRequest body)
     {

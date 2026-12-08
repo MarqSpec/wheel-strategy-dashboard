@@ -2,7 +2,7 @@ import type { Cycle } from "../api/positions.ts";
 import { marketDate } from "../format.ts";
 import { RestoreButton } from "./VoidForm.tsx";
 
-// Cycles the user marked void (FR-8): kept on record with their legs, counted nowhere, and restorable.
+// Cycles the user marked void (FR-8.3): kept on record with their legs, counted nowhere, and restorable.
 
 export function VoidCycles({ cycles }: { cycles: readonly Cycle[] }) {
   if (cycles.length === 0) {

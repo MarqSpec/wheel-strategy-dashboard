@@ -1,6 +1,6 @@
 namespace MarqSpec.WheelStrategyDashboard.Core.Backtest;
 
-// reference: REQUIREMENTS.md FR-14, D-12;
+// reference: REQUIREMENTS.md FR-14.4, D-12;
 /// <summary>
 /// How the backtest fills a trade (D-12): a sale at mid less a fraction of the spread, a buy-back at mid plus the same
 /// fraction, and a commission on every contract sold or bought back. Fills at mid would overstate returns on wide

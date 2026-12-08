@@ -61,8 +61,24 @@ public sealed record CycleView(
     DateTimeOffset? VoidedAt = null,
     string? VoidReason = null);
 
-/// <summary>A saved rule set, by id and name.</summary>
-public sealed record RuleSetView(long Id, string Name, RuleSet Rules);
+/// <summary>One version of a saved rule set (D-30).</summary>
+/// <param name="Id">The version's id: what a cycle, a scan and a backtest name.</param>
+/// <param name="SetId">The rule set it is a version of, shared by all its versions.</param>
+/// <param name="Version">Which version it is, from 1.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Rules">Its entry rules and four cutoffs.</param>
+/// <param name="CreatedAt">When the version was saved, UTC.</param>
+/// <param name="ArchivedAt">When the rule set was archived, UTC, on its newest version; null otherwise.</param>
+public sealed record RuleSetView(
+    long Id, long SetId, int Version, string Name, RuleSet Rules, DateTimeOffset CreatedAt, DateTimeOffset? ArchivedAt)
+{
+    /// <summary>The view of a stored version.</summary>
+    public static RuleSetView Of(SavedRuleSet saved)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        return new RuleSetView(saved.Id, saved.SetId, saved.Version, saved.Name, saved.Rules, saved.CreatedAt, saved.ArchivedAt);
+    }
+}
 
 /// <summary>The scan candidate a cycle came from.</summary>
 /// <param name="Id">The candidate's id.</param>
@@ -92,6 +108,10 @@ public sealed record CutoffView(CutoffKind Kind, bool Enabled, decimal? Level, d
 /// <param name="ReplacesLegId">The leg that opened the option this leg settles; null for a sale.</param>
 /// <param name="VoidedAt">When the user marked the leg void; a void leg's terms and net are as it was recorded.</param>
 /// <param name="VoidReason">Why, if the user said.</param>
+/// <param name="Early">
+/// True for an assignment or called away filled, New York time, before the expiry of the option it settled: an early
+/// assignment, accepted and marked.
+/// </param>
 public sealed record LegView(
     long Id,
     LegKind Kind,
@@ -106,7 +126,8 @@ public sealed record LegView(
     decimal Net,
     long? ReplacesLegId,
     DateTimeOffset? VoidedAt = null,
-    string? VoidReason = null);
+    string? VoidReason = null,
+    bool Early = false);
 
 /// <summary>A leg's terms just before it changed.</summary>
 /// <param name="Change">What changed it: the user edited, voided or restored the leg, or another leg of the cycle (adjusted).</param>

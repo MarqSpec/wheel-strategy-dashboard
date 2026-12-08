@@ -23,7 +23,7 @@ public sealed record CyclePage(IReadOnlyList<CycleView> Items, long? NextCursor)
 
 /// <summary>A new cycle: its first leg, a cash-secured put already sold at the broker.</summary>
 /// <param name="Underlying">The ticker, upper case.</param>
-/// <param name="RuleSetId">The saved rule set whose cutoffs apply; null for the default rule set.</param>
+/// <param name="RuleSetId">A version of the saved rule set whose cutoffs apply: the cycle takes that set's newest version, and keeps it through later edits (D-30); null for the default rule set. An archived set is refused.</param>
 /// <param name="ScanCandidateId">The scan candidate the put was chosen from, if any.</param>
 /// <param name="FirstLeg">The cash-secured put.</param>
 public sealed record OpenCycleRequest(string Underlying, long? RuleSetId, long? ScanCandidateId, LegInput FirstLeg);
@@ -85,7 +85,4 @@ public interface IWheelCycles
 
     /// <summary>Links the cycle to the scan candidate it came from, or unlinks it with null.</summary>
     Task<CycleView> LinkScanCandidateAsync(long cycleId, long? scanCandidateId, CancellationToken cancellationToken);
-
-    /// <summary>Every saved rule set, by name. The default one is saved when a cycle first opens without naming one.</summary>
-    Task<IReadOnlyList<RuleSetView>> ListRuleSetsAsync(CancellationToken cancellationToken);
 }

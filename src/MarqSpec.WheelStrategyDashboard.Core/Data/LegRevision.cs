@@ -2,7 +2,7 @@ using MarqSpec.WheelStrategyDashboard.Core.Wheel;
 
 namespace MarqSpec.WheelStrategyDashboard.Core.Data;
 
-/// <summary>What happened to a leg (FR-8). Stored as text.</summary>
+/// <summary>What happened to a leg (FR-8.4). Stored as text.</summary>
 public enum LegChange
 {
     /// <summary>The user corrected the leg's terms.</summary>
@@ -21,7 +21,7 @@ public enum LegChange
     Adjusted,
 }
 
-// reference: REQUIREMENTS.md FR-8;
+// reference: REQUIREMENTS.md FR-8.3, FR-8.4;
 /// <summary>
 /// A leg's terms as they stood just before they changed, so an edit or a void, of this leg or of another leg of its
 /// cycle, never loses a recorded trade (NFR-4). Written once per change and never updated.

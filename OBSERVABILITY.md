@@ -9,10 +9,23 @@ threats (`T-n`) in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 The API serves **`GET /metrics`** in Prometheus format (NFR-7). Any Prometheus can scrape it; the monitoring stack
 the system was developed with (Prometheus and Grafana, scraping every 15 s) is not part of this copy. Under
 [`compose.yaml`](compose.yaml) the API is published on `127.0.0.1:5080`, so a local scrape target is
-`127.0.0.1:5080/metrics`; check it answers with `curl -s http://127.0.0.1:5080/metrics`.
+`127.0.0.1:5080/metrics`; check it answers with `curl -s -H "X-Api-Key: <key>" http://127.0.0.1:5080/metrics`
+(with no key configured, the API is keyless and needs no header, D-18).
 
-`/metrics` is the one route that answers **without an API key** (`AllowAnonymous`, D-15, T-7), so a scrape
-configuration holds no key. Because anyone who reaches the port can read it, every label on it stays bounded.
+`/metrics` needs an API key holding **`metrics:read`**, like every other route (NFR-1, D-24, T-7): no key is 401,
+a key without `metrics:read` 403. Give Prometheus a key of its own holding `metrics:read` only: under
+[`compose.yaml`](compose.yaml), `WHEEL_METRICS_KEY` in `.env` is that key. Prometheus reads it from a file, never
+from its configuration, and sends it in `X-Api-Key` (`Authorization` is not read):
+
+```yaml
+  - job_name: wheelstrategydashboard.api
+    metrics_path: /metrics
+    http_headers:
+      X-Api-Key:
+        files: [/run/secrets/wheel_metrics_key]   # a file holding WHEEL_METRICS_KEY, e.g. a compose secret
+```
+
+Every label stays bounded all the same.
 
 Staging and production send their metrics nowhere yet, because they are not running environments; where they will
 is not decided yet.
@@ -37,9 +50,9 @@ from request latency.
 
 ## 3. Health
 
-The API maps no health-check endpoint of its own. `GET /metrics` answering is the sign it is up, and the one probe
-that needs no key; every other route answers 401 to a caller without a key ([`INTERFACES.md`](INTERFACES.md)
-D.1). In [`compose.yaml`](compose.yaml) Postgres has a health check (`pg_isready`), and the API starts only once
+The API maps no health-check endpoint of its own. `GET /metrics` answering is the sign it is up. With a key
+configured it needs a key holding `metrics:read`, like every other route, so a probe without a key gets 401
+([`INTERFACES.md`](INTERFACES.md) D.1, D-24). In [`compose.yaml`](compose.yaml) Postgres has a health check (`pg_isready`), and the API starts only once
 it passes.
 
 ## 4. Logs
@@ -54,5 +67,5 @@ No alert ships in this copy. The monitoring stack the system was developed with 
 
 | Alert | Fires when | Check | Then |
 |---|---|---|---|
-| `TargetDown` | The API has answered no scrape for 2 minutes | Is the service running (`docker compose ps`)? Does `curl http://localhost:<port>/metrics` answer? Is the scrape target the service's current address? | Restart or fix the service |
+| `TargetDown` | The API has answered no scrape for 2 minutes | Is the service running (`docker compose ps`)? Does `curl -H "X-Api-Key: <metrics key>" http://localhost:<port>/metrics` answer 200 (401 or 403: the scrape's key is missing, wrong or lacks `metrics:read`)? Is the scrape target the service's current address? | Restart or fix the service |
 | `HighErrorRate` | More than 5% of requests have answered 5xx for 10 minutes | The service's logs for the failing route; when the error ratio began; the last deploy | Roll back to the previous version if a release caused it ([`DEPLOYMENT.md`](DEPLOYMENT.md)), otherwise fix forward |

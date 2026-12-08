@@ -2,7 +2,7 @@ using MarqSpec.WheelStrategyDashboard.Core.Wheel;
 
 namespace MarqSpec.WheelStrategyDashboard.Core.Backtest;
 
-/// <summary>One trading day of an option contract, with the underlying's close that day (FR-13).</summary>
+/// <summary>One trading day of an option contract, with the underlying's close that day (FR-13.4).</summary>
 /// <param name="Right">Put or call.</param>
 /// <param name="Strike">The strike per share.</param>
 /// <param name="Expiry">The expiration date.</param>
@@ -16,12 +16,12 @@ public sealed record OptionDay(OptionRight Right, decimal Strike, DateOnly Expir
 /// <summary>A cash dividend per share, by the first session the shares trade without it.</summary>
 public sealed record ExDividend(DateOnly ExDate, decimal Cash);
 
-/// <summary>A bar's implied volatility and delta; both null when the bar has none (FR-13), never zero.</summary>
+/// <summary>A bar's implied volatility and delta; both null when the bar has none (FR-13.5), never zero.</summary>
 /// <param name="ImpliedVolatility">Annualised, as a fraction (0.25 is 25%).</param>
 /// <param name="Delta">Per $1 in the underlying, negative for a put.</param>
 public sealed record Greeks(decimal? ImpliedVolatility, decimal? Delta);
 
-// reference: REQUIREMENTS.md FR-13, Glossary (IV, Delta);
+// reference: REQUIREMENTS.md FR-13.4, FR-13.5, Glossary (IV, Delta);
 /// <summary>
 /// Solves each historical option bar's implied volatility from its close with European Black-Scholes, and its delta
 /// from that volatility (D-10: Alpaca's bars carry no greeks). Discrete cash dividends are escrowed: the present value

@@ -5,7 +5,7 @@ import { createRoutesStub } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { setApiKey } from "../api/client.ts";
-import type { ScanRun } from "../api/scanner.ts";
+import type { ScanRun, ScanSchedule } from "../api/scanner.ts";
 import { candidate, candidates, ruleSets, run, schedule } from "../test/scans.ts";
 import { server } from "../test/server.ts";
 import { Scanner, ScannerError, ScannerLoading } from "./Scanner.tsx";
@@ -50,6 +50,36 @@ function serveScanner(latest: ScanRun | null, options: { rules?: "forbidden"; ru
   };
 }
 
+/** Serves the schedule as it changes: the pin, pause and resume routes answer it and the next read shows it (D-29). */
+function serveSchedule(initial: Partial<ScanSchedule> = {}) {
+  let current: ScanSchedule = { ...schedule, ...initial };
+  const calls: { route: string; body?: unknown }[] = [];
+  server.use(
+    http.get("/api/scanner/schedule", () => HttpResponse.json(current)),
+    http.put("/api/scanner/schedule/filter", async ({ request }) => {
+      const body = (await request.json()) as ScanSchedule["filter"];
+      calls.push({ route: "pin", body });
+      current = { ...current, filter: body, filterPinnedAt: "2026-12-08T16:00:00Z" };
+      return HttpResponse.json(current);
+    }),
+    http.post("/api/scanner/schedule/pause", () => {
+      calls.push({ route: "pause" });
+      current = { ...current, paused: true, nextRunAt: null };
+      return HttpResponse.json(current);
+    }),
+    http.post("/api/scanner/schedule/resume", () => {
+      calls.push({ route: "resume" });
+      current = { ...current, paused: false, nextRunAt: "2026-12-08T15:45:00Z" };
+      return HttpResponse.json(current);
+    }),
+  );
+  return calls;
+}
+
+function schedulePanel() {
+  return screen.getByRole("region", { name: "Scheduled scan" });
+}
+
 function rowOf(ticker: string) {
   return screen.getByRole("row", { name: new RegExp(`^${ticker}\\b`) });
 }
@@ -60,10 +90,26 @@ function tickerOrder() {
     .map((cell) => cell.textContent);
 }
 
+/** A KPI tile's figure and caption, read by its label. */
+function kpi(label: string) {
+  const strip = screen.getByRole("region", { name: "Scan summary" });
+  const term = within(strip).getByText(label, { selector: "dt" });
+  return [...(term.parentElement?.querySelectorAll("dd") ?? [])].map((d) => d.textContent);
+}
+
+function inputsPanel() {
+  return screen.getByRole("complementary");
+}
+
 beforeEach(() => localStorage.clear());
 
 describe("Scanner", () => {
-  it("should ask for the API key when none has been entered", async () => {
+  it("should ask for the API key when the API answers 401", async () => {
+    server.use(
+      http.get("/api/scanner/runs/latest", () => new HttpResponse(null, { status: 401 })),
+      http.get("/api/scanner/schedule", () => new HttpResponse(null, { status: 401 })),
+      http.get("/api/rules/", () => new HttpResponse(null, { status: 401 })),
+    );
     renderScanner();
 
     expect(await screen.findByLabelText("API key")).toBeInTheDocument();
@@ -90,7 +136,7 @@ describe("Scanner", () => {
     for (const line of [volume, openInterest, spread]) {
       expect(line.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
     }
-    expect(screen.getByText(/3 tickers listed/)).toBeInTheDocument();
+    expect(kpi("Tickers listed")).toEqual(["3", "put collateral ≤ cash"]);
   });
 
   it("should show the inputs of the annualized return when it is hovered", async () => {
@@ -157,7 +203,7 @@ describe("Scanner", () => {
     serveScanner(run());
     renderScanner();
 
-    const badge = await screen.findByText("DELAYED");
+    const badge = await screen.findByText("DELAYED", { selector: ".freshness strong" });
     expect(badge.closest("p")).toHaveTextContent("DELAYED market data as of 2026-12-08 10:15 ET");
   });
 
@@ -169,14 +215,14 @@ describe("Scanner", () => {
     );
     renderScanner();
 
-    const badge = await screen.findByText("DELAYED");
+    const badge = await screen.findByText("DELAYED", { selector: ".freshness strong" });
     expect(badge.closest("p")).toHaveTextContent("DELAYED market data as of 2026-12-08 10:15 ET");
   });
 
   // The maintainer's ruling of 2026-12-01: the badge's time is the oldest quote's.
   it("should show the oldest option's time when a scan stored without its own freshness was quoted at different times", async () => {
     setApiKey(KEY);
-    const times = ["2026-12-08T15:05:00+00:00", "2026-12-08T15:25:00+00:00", "2026-12-08T15:10:00+00:00"];
+    const times = ["2026-12-08T15:05:00Z", "2026-12-08T15:25:00Z", "2026-12-08T15:10:00Z"];
     serveScanner(
       run({
         freshness: null,
@@ -186,7 +232,7 @@ describe("Scanner", () => {
     );
     renderScanner();
 
-    const badge = await screen.findByText("DELAYED");
+    const badge = await screen.findByText("DELAYED", { selector: ".freshness strong" });
     expect(badge.closest("p")).toHaveTextContent("DELAYED options as of 2026-12-08 10:05 ET");
   });
 
@@ -197,7 +243,7 @@ describe("Scanner", () => {
     );
     renderScanner();
 
-    expect(await screen.findByText("SIMULATED")).toBeInTheDocument();
+    expect(await screen.findByText("SIMULATED", { selector: ".freshness strong" })).toBeInTheDocument();
     expect(screen.queryByText("DELAYED")).not.toBeInTheDocument();
   });
 
@@ -219,7 +265,7 @@ describe("Scanner", () => {
         slices: [
           {
             runId: 41,
-            startedAt: "2026-12-08T15:30:00+00:00",
+            startedAt: "2026-12-08T15:30:00Z",
             status: "complete",
             startTicker: "STRK",
             nextTicker: "ACME",
@@ -227,7 +273,7 @@ describe("Scanner", () => {
           },
           {
             runId: 40,
-            startedAt: "2026-12-08T14:30:00+00:00",
+            startedAt: "2026-12-08T14:30:00Z",
             status: "partial",
             startTicker: null,
             nextTicker: "STRK",
@@ -290,7 +336,7 @@ describe("Scanner", () => {
     await user.clear(within(form).getByLabelText("Available cash"));
     await user.type(within(form).getByLabelText("Available cash"), "7777");
 
-    setLatest(run({ id: 43, trigger: "scheduled", startedAt: "2026-12-08T15:45:00+00:00" }));
+    setLatest(run({ id: 43, trigger: "scheduled", startedAt: "2026-12-08T15:45:00Z" }));
     setRunning(false);
 
     expect(await screen.findByText(/Scan of 2026-12-08 10:45 ET \(scheduled\)/, {}, { timeout: 5000 })).toBeInTheDocument();
@@ -306,6 +352,154 @@ describe("Scanner", () => {
 
     expect(await screen.findByText("A scan is running; the newest one that has ended is shown.")).toBeInTheDocument();
     expect(screen.getByRole("table")).toBeInTheDocument();
+  });
+
+  it("should show the schedule on with the filter it repeats and when it runs next", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    serveSchedule();
+    renderScanner();
+
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+    const panel = schedulePanel();
+    expect(panel).toHaveTextContent("ON Every 15 minutes in the market's sessions · next scan 2026-12-08 10:45 ET.");
+    expect(panel).toHaveTextContent(
+      "Repeats $25,000.00 cash · share price any to $150.00 · rule set Short dated · 1 entry rule set over it, " +
+        "pinned 2026-12-07 09:30 ET. A scan on demand does not change it.",
+    );
+    expect(within(panel).getByRole("button", { name: "Pause" })).toBeInTheDocument();
+  });
+
+  it("should show the schedule paused with a Resume button when it was paused", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    serveSchedule({ paused: true, nextRunAt: null });
+    renderScanner();
+
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+    expect(schedulePanel()).toHaveTextContent("PAUSED Paused: no scheduled scan starts until it is resumed.");
+    expect(schedulePanel()).not.toHaveTextContent("next scan");
+    expect(within(schedulePanel()).getByRole("button", { name: "Resume" })).toBeInTheDocument();
+  });
+
+  it("should show the schedule off with no Pause or Resume when the configuration turns it off", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    serveSchedule({ enabled: false, nextRunAt: null });
+    renderScanner();
+
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+    expect(schedulePanel()).toHaveTextContent("OFF Scheduled scans are off in the API's configuration.");
+    expect(within(schedulePanel()).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("should say no filter is pinned when the schedule has none to repeat", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    serveSchedule({ filter: null, filterPinnedAt: null, nextRunAt: null });
+    renderScanner();
+
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+    expect(schedulePanel()).toHaveTextContent("ON Every 15 minutes in the market's sessions.");
+    expect(schedulePanel()).toHaveTextContent(
+      "No filter pinned: no scheduled scan runs until one is (Use for scheduled scans).",
+    );
+  });
+
+  it("should pause the schedule when Pause is pressed and resume it when Resume is", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    const calls = serveSchedule();
+    const user = userEvent.setup();
+    renderScanner();
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+
+    await user.click(within(schedulePanel()).getByRole("button", { name: "Pause" }));
+    expect(await within(schedulePanel()).findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(schedulePanel()).toHaveTextContent("PAUSED");
+
+    await user.click(within(schedulePanel()).getByRole("button", { name: "Resume" }));
+    expect(await within(schedulePanel()).findByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(schedulePanel()).toHaveTextContent("next scan 2026-12-08 10:45 ET");
+    expect(calls).toEqual([{ route: "pause" }, { route: "resume" }]);
+  });
+
+  it("should say why by the schedule, not on the filter, when a pause is refused", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    serveSchedule();
+    server.use(
+      http.post("/api/scanner/schedule/pause", () =>
+        HttpResponse.json(
+          { title: "Forbidden", detail: "Forbidden: this API key does not hold scanner:run." },
+          { status: 403 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderScanner();
+    await screen.findByRole("heading", { name: "Scheduled scan" });
+
+    await user.click(within(schedulePanel()).getByRole("button", { name: "Pause" }));
+
+    expect(await within(schedulePanel()).findByRole("alert")).toHaveTextContent(
+      "Forbidden: this API key does not hold scanner:run.",
+    );
+    expect(within(screen.getByRole("form", { name: "Filter" })).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("should pin the filter the form describes for the schedule and start no scan when Use for scheduled scans is pressed", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    const calls = serveSchedule();
+    let scans = 0;
+    server.use(
+      http.post("/api/scanner/runs", () => {
+        scans++;
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    await user.clear(within(form).getByLabelText("Available cash"));
+    await user.type(within(form).getByLabelText("Available cash"), "12000");
+    await user.clear(within(form).getByLabelText("Share price max"));
+    await user.click(within(form).getByRole("button", { name: "Use for scheduled scans" }));
+
+    expect(await within(form).findByText(/^Pinned: the scheduled scan repeats this filter/)).toBeInTheDocument();
+    await waitFor(() => expect(schedulePanel()).toHaveTextContent("Repeats $12,000.00 cash · rule set Default"));
+    expect(schedulePanel()).toHaveTextContent("pinned 2026-12-08 11:00 ET");
+    expect(calls).toEqual([{ route: "pin", body: { version: 1, cash: 12000, ruleSetId: 1 } }]);
+    expect(scans).toBe(0);
+  });
+
+  it("should leave the pinned filter as it was when a scan is started on demand", async () => {
+    setApiKey(KEY);
+    const { setLatest } = serveScanner(run());
+    const calls = serveSchedule();
+    const ended = run({ id: 42, filter: { version: 1, cash: 9000 } });
+    server.use(
+      http.post("/api/scanner/runs", () =>
+        HttpResponse.json({ ...ended, status: "running", completedAt: null, candidates: [] }, { status: 202 }),
+      ),
+      http.get("/api/scanner/runs/42", () => {
+        setLatest(ended);
+        return HttpResponse.json(ended);
+      }),
+    );
+    const user = userEvent.setup();
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    await user.clear(within(form).getByLabelText("Available cash"));
+    await user.type(within(form).getByLabelText("Available cash"), "9000");
+    await user.click(within(form).getByRole("button", { name: "Scan" }));
+
+    expect(await screen.findByRole("heading", { name: "Tickers whose put $9,000.00 can secure" })).toBeInTheDocument();
+    expect(schedulePanel()).toHaveTextContent("Repeats $25,000.00 cash");
+    expect(calls).toEqual([]);
   });
 
   it("should sort by the column pressed and reverse on a second press", async () => {
@@ -377,6 +571,227 @@ describe("Scanner", () => {
     expect(tickerOrder()).toEqual(["INIT", "ACME", "GLBX"]);
   });
 
+  // the KPI strip under the run line. Each tile says what the figure is, never what to do (FR-19).
+  it("should show the cash, tickers listed, highest and median annualized return and symbols read in the summary strip", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(kpi("Cash to secure")).toEqual(["$25,000.00", "from this scan's filter"]);
+    expect(kpi("Tickers listed")).toEqual(["3", "put collateral ≤ cash"]);
+    expect(kpi("Highest annualized")).toEqual(["21.5%", "GLBX · before fees"]);
+    expect(kpi("Median annualized")).toEqual(["19.6%", "across listed tickers"]);
+    expect(kpi("Symbols read")).toEqual(["530", "of 530 · complete"]);
+  });
+
+  it("should take the median of an even count as the mean of the middle two", async () => {
+    setApiKey(KEY);
+    serveScanner(
+      run({ candidates: [...candidates, candidate(4, { underlying: "LOWR", projectedAnnualizedReturn: 0.101 })] }),
+    );
+    renderScanner();
+    await screen.findByRole("table");
+
+    // 0.215, 0.196, 0.177, 0.101: the middle two average to 0.1865.
+    expect(kpi("Median annualized")).toEqual(["18.6%", "across listed tickers"]);
+  });
+
+  it("should mark the symbols read as not whole when the scan stopped short", async () => {
+    setApiKey(KEY);
+    serveScanner(run({ status: "partial", tickersRead: 412, stopReason: "the provider's rate limit stopped the rest." }));
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(kpi("Symbols read")).toEqual(["412", "of 530 · partial"]);
+    const tile = within(screen.getByRole("region", { name: "Scan summary" }))
+      .getByText("Symbols read", { selector: "dt" })
+      .closest(".kpi-tile");
+    expect(tile).toHaveClass("kpi-tile--attention");
+  });
+
+  it("should show no highest or median return when the scan listed no ticker", async () => {
+    setApiKey(KEY);
+    serveScanner(run({ candidates: [] }));
+    renderScanner();
+    await screen.findByText("No ticker fits $25,000.00 under these rules");
+
+    expect(kpi("Tickers listed")).toEqual(["0", "put collateral ≤ cash"]);
+    expect(kpi("Highest annualized")).toEqual(["—", "no ticker listed"]);
+    expect(kpi("Median annualized")).toEqual(["—", "no ticker listed"]);
+  });
+
+  it("should show no summary strip when no scan has run or the newest one failed", async () => {
+    setApiKey(KEY);
+    serveScanner(run({ status: "failed", candidates: [], stopReason: "Down." }));
+    renderScanner();
+    await screen.findByRole("alert");
+
+    expect(screen.queryByRole("region", { name: "Scan summary" })).not.toBeInTheDocument();
+  });
+
+  it("should show the run status and the rule set as chips when the scan is complete", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(screen.getByText("COMPLETE")).toHaveClass("chip", "chip--solid");
+    expect(screen.getByText("Rule set: Default")).toHaveClass("chip", "chip--outline");
+  });
+
+  it("should show PARTIAL as an attention chip beside its read count", async () => {
+    setApiKey(KEY);
+    serveScanner(run({ status: "partial", tickersRead: 412, stopReason: null }));
+    renderScanner();
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("PARTIAL 412 of 530 symbols read.");
+    expect(within(status).getByText("PARTIAL")).toHaveClass("chip", "chip--attention");
+  });
+
+  it("should keep the filter on one toolbar row with the entry rules folded under a disclosure", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    const toolbar = within(form).getByRole("group", { name: "Scan filter" });
+    for (const label of ["Available cash", "Share price min", "Share price max", "Rule set"]) {
+      expect(within(toolbar).getByLabelText(label)).toBeInTheDocument();
+    }
+    expect(within(toolbar).getByRole("button", { name: "Scan" })).toBeInTheDocument();
+    const disclosure = within(form).getByRole("group", { name: /^Entry rules for this scan/ });
+    expect(disclosure.tagName).toBe("DETAILS");
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(within(disclosure).getByLabelText("DTE min")).toBeInTheDocument();
+    expect(disclosure.querySelector("summary")).toHaveTextContent(
+      "Entry rules for this scan (blank keeps the rule set's) · DTE 30–45 · Δ 0.20–0.30 · OI ≥ 100 · spread ≤ 10%",
+    );
+  });
+
+  it("should show the chosen rule set's values in the disclosure's summary when another rule set is chosen", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    const user = userEvent.setup();
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    await user.selectOptions(within(form).getByLabelText("Rule set"), "Short dated");
+
+    expect(form.querySelector("summary")).toHaveTextContent("DTE 14–21 · Δ 0.15–0.25 · OI ≥ 200 · spread ≤ 8%");
+  });
+
+  it("should open the entry rules when the filter shown sets one for this scan", async () => {
+    setApiKey(KEY);
+    localStorage.setItem(
+      "wheel-strategy-dashboard.scanner.filter.v1",
+      JSON.stringify({ version: 1, cash: 12000, entry: { minDelta: 0.22 } }),
+    );
+    serveScanner(run());
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    expect(within(form).getByRole("group", { name: /^Entry rules for this scan/ })).toHaveAttribute("open");
+  });
+
+  it("should select the first ticker listed and show its score inputs in the side panel", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(within(rowOf("GLBX")).getByRole("button", { name: "GLBX" })).toHaveAttribute("aria-pressed", "true");
+    expect(rowOf("GLBX")).toHaveClass("is-selected");
+    const panel = inputsPanel();
+    expect(panel).toHaveAccessibleName("GLBX · put 105.00 · 2027-01-15");
+    expect(panel).toHaveTextContent("21.5%annualized, before fees");
+    expect(panel).toHaveTextContent("Premium credit2.35 × 100 = $235.00, at the bid-ask mid");
+    expect(panel).toHaveTextContent("Collateral100 × 105.00 = $10,500.00");
+    expect(panel).toHaveTextContent("DTE38");
+    expect(panel).toHaveTextContent("Formula235.00 ÷ 10,500.00 × 365 ÷ 38");
+    expect(panel).toHaveTextContent("Feesnot taken off: the return is before fees");
+    expect(panel).toHaveTextContent("Chosen underDefault: DTE 30–45, Δ 0.20–0.30, OI ≥ 100, spread ≤ 10% of mid");
+    expect(panel).toHaveTextContent("DataDELAYED, 2026-12-08 10:15 ET");
+    expect(within(panel).getByText("DELAYED", { selector: ".chip" })).toHaveClass("chip--attention");
+    expect(
+      within(panel).getByRole("img", { name: "GLBX: 90 daily closes, 101.50 on 2026-08-01 to 112.40 on 2026-10-29" }),
+    ).toBeInTheDocument();
+    for (const name of [
+      "GLBX put: daily volume over 3 days, last 140 contracts",
+      "GLBX put: open interest over 3 days, last 860 contracts",
+      "GLBX put: spread over 3 days, last 4.3% of mid",
+    ]) {
+      expect(within(panel).getByRole("img", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("should show another ticker's inputs when its button is pressed from the keyboard", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    const user = userEvent.setup();
+    renderScanner();
+    await screen.findByRole("table");
+
+    within(rowOf("ACME")).getByRole("button", { name: "ACME" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(within(rowOf("ACME")).getByRole("button", { name: "ACME" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(rowOf("GLBX")).getByRole("button", { name: "GLBX" })).toHaveAttribute("aria-pressed", "false");
+    expect(rowOf("ACME")).toHaveClass("is-selected");
+    expect(rowOf("GLBX")).not.toHaveClass("is-selected");
+    expect(inputsPanel()).toHaveAccessibleName("ACME · put 45.00 · 2027-01-15");
+    expect(inputsPanel()).toHaveTextContent("Collateral100 × 45.00 = $4,500.00");
+  });
+
+  it("should keep the selected ticker when a column is sorted", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    const user = userEvent.setup();
+    renderScanner();
+    await screen.findByRole("table");
+
+    await user.click(within(rowOf("INIT")).getByRole("button", { name: "INIT" }));
+    await user.click(screen.getByRole("button", { name: "Ticker" }));
+
+    expect(tickerOrder()).toEqual(["ACME", "GLBX", "INIT"]);
+    expect(inputsPanel()).toHaveAccessibleName("INIT · put 22.00 · 2027-01-22");
+  });
+
+  it("should show no freshness chip in the side panel when the ticker's option was live", async () => {
+    setApiKey(KEY);
+    serveScanner(run({ freshness: "live", candidates: candidates.map((c) => ({ ...c, freshness: "live" as const })) }));
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(inputsPanel()).toHaveTextContent("DataLIVE, 2026-12-08 10:15 ET");
+    expect(inputsPanel().querySelector(".chip")).toBeNull();
+  });
+
+  it("should draw each annualized return's bar as a share of the highest return in the run", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    await screen.findByRole("table");
+
+    const bar = (ticker: string) => rowOf(ticker).querySelector<HTMLElement>(".return-bar > span");
+    expect(bar("GLBX")?.style.width).toBe("100%");
+    // 0.196 ÷ 0.215 and 0.177 ÷ 0.215.
+    expect(bar("ACME")?.style.width).toBe("91.2%");
+    expect(bar("INIT")?.style.width).toBe("82.3%");
+  });
+
+  it("should draw no bar for a return of zero or less", async () => {
+    setApiKey(KEY);
+    serveScanner(
+      run({ candidates: [...candidates, candidate(4, { underlying: "ZERO", projectedAnnualizedReturn: -0.01 })] }),
+    );
+    renderScanner();
+    await screen.findByRole("table");
+
+    expect(rowOf("ZERO").querySelector<HTMLElement>(".return-bar > span")?.style.width).toBe("0%");
+  });
+
   it("should say no ticker fits the cash when the scan listed none", async () => {
     setApiKey(KEY);
     serveScanner(run({ candidates: [] }));
@@ -388,10 +803,10 @@ describe("Scanner", () => {
 
   it("should show the badge from the run's own data when the scan listed no candidates", async () => {
     setApiKey(KEY);
-    serveScanner(run({ candidates: [], freshness: "simulated", quotedAt: "2026-12-08T15:20:00+00:00" }));
+    serveScanner(run({ candidates: [], freshness: "simulated", quotedAt: "2026-12-08T15:20:00Z" }));
     renderScanner();
 
-    const badge = await screen.findByText("SIMULATED");
+    const badge = await screen.findByText("SIMULATED", { selector: ".freshness strong" });
     expect(badge.closest("p")).toHaveTextContent("SIMULATED market data as of 2026-12-08 10:20 ET");
   });
 
@@ -618,6 +1033,8 @@ describe("Scanner", () => {
     const field = await within(form).findByLabelText("Put delta min");
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
     expect(field).toHaveAccessibleDescription("minDelta must be at most maxDelta.");
+    // the entry rules open so the field the API named is in view.
+    expect(within(form).getByRole("group", { name: /^Entry rules for this scan/ })).toHaveAttribute("open");
     expect(localStorage.getItem("wheel-strategy-dashboard.scanner.filter.v1")).toBeNull();
   });
 

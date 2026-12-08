@@ -127,10 +127,12 @@ public sealed class HistoryService(WheelDbContext db, TimeProvider clock)
                 continue;
             }
 
+            // An early assignment or call-away is marked on the cycle's row.
             results.Add(new LinkedCycleResult(
                 cycle.Id, cycle.Underlying, cycle.OpenedAt, cycle.ClosedAt!.Value, candidate.Id, candidate.QuotedAt,
                 candidate.ProjectedAnnualizedReturn, candidate.PremiumPerShare, candidate.Collateral, candidate.Dte,
-                realized.AnnualizedReturn, realized.Profit, realized.Capital, realized.DaysHeld));
+                realized.AnnualizedReturn, realized.Profit, realized.Capital, realized.DaysHeld,
+                view.Legs.Any(leg => leg.VoidedAt is null && leg.Early)));
         }
 
         return results;

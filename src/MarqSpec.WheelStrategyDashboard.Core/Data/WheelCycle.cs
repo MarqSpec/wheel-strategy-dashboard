@@ -12,7 +12,10 @@ public sealed class WheelCycle
     /// <summary>When the cycle's first cash-secured put was sold (UTC).</summary>
     public DateTimeOffset OpenedAt { get; init; }
 
-    /// <summary>When the shares were called away or sold (UTC); null while the cycle is open.</summary>
+    /// <summary>
+    /// When the cycle closed (UTC), the fill time of the leg that left no shares held and no option open (FR-8.2);
+    /// null while the cycle is open.
+    /// </summary>
     public DateTimeOffset? ClosedAt { get; set; }
 
     /// <summary>The rule set whose cutoffs the cycle is held to.</summary>

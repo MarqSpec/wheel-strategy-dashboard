@@ -4,7 +4,20 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>dashboard</title>
+    <title>Wheel Strategy Dashboard</title>
+    <script>
+      (function () {
+        var theme = "wireframe";
+        try {
+          var stored = localStorage.getItem("wheel-strategy-dashboard.theme");
+          if (stored === "terminal" || stored === "wireframe") theme = stored;
+        } catch (e) {
+          theme = "wireframe";
+        }
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme === "terminal" ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

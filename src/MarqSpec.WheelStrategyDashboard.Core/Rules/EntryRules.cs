@@ -57,36 +57,37 @@ public sealed record EntryRules
         return new EntryCheck(failed);
     }
 
-    internal IEnumerable<string> Errors()
+    /// <summary>Every way the entry rules are inconsistent, each keyed by its camelCase field (<c>minDelta</c>).</summary>
+    internal IEnumerable<(string Field, string Message)> Errors()
     {
         if (MinDaysToExpiry < 0)
         {
-            yield return "The minimum days to expiry cannot be negative.";
+            yield return ("minDaysToExpiry", "The minimum days to expiry cannot be negative.");
         }
 
         if (MinDaysToExpiry > MaxDaysToExpiry)
         {
-            yield return "The minimum days to expiry cannot exceed the maximum.";
+            yield return ("maxDaysToExpiry", "The minimum days to expiry cannot exceed the maximum.");
         }
 
         if (MinDelta <= 0m || MaxDelta > 1m)
         {
-            yield return "The delta range must lie above 0 and at most 1.";
+            yield return (MinDelta <= 0m ? "minDelta" : "maxDelta", "The delta range must lie above 0 and at most 1.");
         }
 
         if (MinDelta > MaxDelta)
         {
-            yield return "The minimum delta cannot exceed the maximum.";
+            yield return ("maxDelta", "The minimum delta cannot exceed the maximum.");
         }
 
         if (MinOpenInterest < 0)
         {
-            yield return "The minimum open interest cannot be negative.";
+            yield return ("minOpenInterest", "The minimum open interest cannot be negative.");
         }
 
         if (MaxSpreadPercent < 0m)
         {
-            yield return "The maximum spread cannot be negative.";
+            yield return ("maxSpreadPercent", "The maximum spread cannot be negative.");
         }
     }
 }

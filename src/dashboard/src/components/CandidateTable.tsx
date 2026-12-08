@@ -1,15 +1,29 @@
 import { useState, type ReactNode } from "react";
 
-import type { EntryRules, ScanCandidate } from "../api/scanner.ts";
-import { dollars, marketDateTime, percent, price } from "../format.ts";
+import type { ScanCandidate } from "../api/scanner.ts";
+import { dollars, percent, price } from "../format.ts";
+import {
+  closesLabel,
+  count,
+  LIQUIDITY,
+  liquidityLabel,
+  returnInputs,
+  type RulesContext,
+} from "./candidateFigures.ts";
 import { ScoreInputs } from "./ScoreInputs.tsx";
 import { Sparkline } from "./Sparkline.tsx";
 
 // The scan's candidates (FR-3, FR-7): one row per ticker with the put chosen under the rule set, every column
-// sortable, each score showing its inputs on hover (FR-19), and the two sparklines. No row opens or places a trade
-// (D-8).
+// sortable, each score showing its inputs on hover (FR-19), and the two sparklines. The ticker is a button that
+// selects its row, so the side panel shows its inputs from the keyboard too (D-23); the annualized return
+// carries a bar scaled to the highest return in the run. No row opens or places a trade (D-8).
 
-const count = new Intl.NumberFormat("en-US");
+interface Context extends RulesContext {
+  /** The highest projected annualized return in the run; each return's bar is its share of this. */
+  highest: number;
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+}
 
 interface Column {
   key: string;
@@ -19,35 +33,28 @@ interface Column {
   cell: (c: ScanCandidate, context: Context) => ReactNode;
 }
 
-interface Context {
-  ruleSetName: string;
-  rules: EntryRules;
-}
-
-/** The rules a put was chosen under, in one line. */
-function rulesLine({ ruleSetName, rules }: Context): string {
-  return (
-    `${ruleSetName}: DTE ${rules.minDaysToExpiry}–${rules.maxDaysToExpiry}, ` +
-    `Δ ${rules.minDelta.toFixed(2)}–${rules.maxDelta.toFixed(2)}, OI ≥ ${count.format(rules.minOpenInterest)}, ` +
-    `spread ≤ ${rules.maxSpreadPercent}% of mid`
-  );
-}
-
-function returnInputs(c: ScanCandidate, context: Context) {
-  const credit = c.premiumPerShare * 100;
-  return [
-    { label: "Premium credit", value: `${price(c.premiumPerShare)} × 100 = ${dollars(credit)}, at the bid-ask mid` },
-    { label: "Collateral", value: `100 × ${price(c.strike)} = ${dollars(c.collateral)}` },
-    { label: "DTE", value: String(c.dte) },
-    { label: "Formula", value: `${price(credit)} ÷ ${price(c.collateral)} × 365 ÷ ${c.dte}` },
-    { label: "Fees", value: "not taken off: the return is before fees" },
-    { label: "Chosen under", value: rulesLine(context) },
-    { label: "Data", value: `${c.freshness.toUpperCase()}, ${marketDateTime(c.quotedAt)}` },
-  ];
+/** A return's share of the highest, as a CSS width; a return of zero or less, or no positive highest, draws none. */
+function barWidth(value: number, highest: number): string {
+  const share = highest > 0 ? Math.min(1, Math.max(0, value) / highest) : 0;
+  return `${Number((share * 100).toFixed(1))}%`;
 }
 
 const COLUMNS: Column[] = [
-  { key: "ticker", header: "Ticker", sort: (c) => c.underlying, cell: (c) => <strong>{c.underlying}</strong> },
+  {
+    key: "ticker",
+    header: "Ticker",
+    sort: (c) => c.underlying,
+    cell: (c, context) => (
+      <button
+        type="button"
+        className="ticker-select"
+        aria-pressed={context.selectedId === c.id}
+        onClick={() => context.onSelect(c.id)}
+      >
+        {c.underlying}
+      </button>
+    ),
+  },
   { key: "price", header: "Price", sort: (c) => c.underlyingPrice, cell: (c) => price(c.underlyingPrice) },
   { key: "strike", header: "Strike", sort: (c) => c.strike, cell: (c) => price(c.strike) },
   { key: "expiry", header: "Expiry", sort: (c) => c.expiry, cell: (c) => c.expiry },
@@ -77,12 +84,17 @@ const COLUMNS: Column[] = [
     header: "Annualized return",
     sort: (c) => c.projectedAnnualizedReturn,
     cell: (c, context) => (
-      <ScoreInputs
-        title={`${c.underlying} · annualized return ${percent(c.projectedAnnualizedReturn)}`}
-        inputs={returnInputs(c, context)}
-      >
-        {percent(c.projectedAnnualizedReturn)}
-      </ScoreInputs>
+      <span className="return-cell">
+        <span className="return-bar" aria-hidden="true">
+          <span style={{ width: barWidth(c.projectedAnnualizedReturn, context.highest) }} />
+        </span>
+        <ScoreInputs
+          title={`${c.underlying} · annualized return ${percent(c.projectedAnnualizedReturn)}`}
+          inputs={returnInputs(c, context)}
+        >
+          {percent(c.projectedAnnualizedReturn)}
+        </ScoreInputs>
+      </span>
     ),
   },
   {
@@ -118,15 +130,18 @@ export function CandidateTable({
   caption,
   ruleSetName,
   rules,
+  selectedId,
+  onSelect,
 }: {
   candidates: readonly ScanCandidate[];
   caption: string;
-  ruleSetName: string;
-  rules: EntryRules;
-}) {
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+} & RulesContext) {
   // The API lists the highest projected annualized return first; that order stands until a header is pressed.
   const [sort, setSort] = useState<Sort | null>(null);
-  const context = { ruleSetName, rules };
+  const highest = Math.max(0, ...candidates.map((c) => c.projectedAnnualizedReturn));
+  const context: Context = { ruleSetName, rules, highest, selectedId, onSelect };
 
   const press = (key: string) =>
     setSort((current) =>
@@ -136,92 +151,59 @@ export function CandidateTable({
     );
 
   return (
-    <table className="candidates">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          {COLUMNS.map((column) => (
-            <th key={column.key} scope="col" aria-sort={sort?.key === column.key ? sort.direction : undefined}>
-              <button type="button" className="sort" onClick={() => press(column.key)}>
-                {column.header}
-              </button>
-            </th>
-          ))}
-          <th scope="col">90-day closes</th>
-          <th scope="col">Liquidity</th>
-        </tr>
-      </thead>
-      <tbody>
-        {sorted(candidates, sort).map((c) => (
-          <tr key={c.id}>
-            {COLUMNS.map((column) =>
-              column.key === "ticker" ? (
-                <th key={column.key} scope="row">
-                  {column.cell(c, context)}
-                </th>
-              ) : (
-                <td key={column.key}>{column.cell(c, context)}</td>
-              ),
-            )}
-            <td>
-              <Sparkline
-                values={c.closes.map((p) => p.close)}
-                label={closesLabel(c)}
-              />
-            </td>
-            <td>
-              <div className="liquidity">
-                {LIQUIDITY.map((series) => (
-                  <div key={series.tag} className="liquidity-line">
-                    <span className="spark-tag" aria-hidden="true">
-                      {series.tag}
-                    </span>
-                    <Sparkline
-                      values={c.liquidity.map(series.value)}
-                      label={liquidityLabel(c, series)}
-                      height={LIQUIDITY_HEIGHT}
-                    />
-                  </div>
-                ))}
-              </div>
-            </td>
+    <div className="table-wrap">
+      <table className="candidates">
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            {COLUMNS.map((column) => (
+              <th key={column.key} scope="col" aria-sort={sort?.key === column.key ? sort.direction : undefined}>
+                <button type="button" className="sort" onClick={() => press(column.key)}>
+                  {column.header}
+                </button>
+              </th>
+            ))}
+            <th scope="col">90-day closes</th>
+            <th scope="col">Liquidity</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {sorted(candidates, sort).map((c) => (
+            <tr key={c.id} className={c.id === selectedId ? "is-selected" : undefined}>
+              {COLUMNS.map((column) =>
+                column.key === "ticker" ? (
+                  <th key={column.key} scope="row">
+                    {column.cell(c, context)}
+                  </th>
+                ) : (
+                  <td key={column.key}>{column.cell(c, context)}</td>
+                ),
+              )}
+              <td>
+                <Sparkline values={c.closes.map((p) => p.close)} label={closesLabel(c)} />
+              </td>
+              <td>
+                <div className="liquidity">
+                  {LIQUIDITY.map((series) => (
+                    <div key={series.tag} className="liquidity-line">
+                      <span className="spark-tag" aria-hidden="true">
+                        {series.tag}
+                      </span>
+                      <Sparkline
+                        values={c.liquidity.map(series.value)}
+                        label={liquidityLabel(c, series)}
+                        height={LIQUIDITY_HEIGHT}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function closesLabel(c: ScanCandidate): string {
-  const first = c.closes[0];
-  const last = c.closes.at(-1);
-  return first === undefined || last === undefined
-    ? `${c.underlying}: no daily closes`
-    : `${c.underlying}: ${c.closes.length} daily closes, ${price(first.close)} on ${first.date} to ${price(last.close)} on ${last.date}`;
-}
-
-type LiquidityPoint = ScanCandidate["liquidity"][number];
-
-interface LiquiditySeries {
-  tag: string;
-  name: string;
-  value: (p: LiquidityPoint) => number | null;
-  format: (value: number) => string;
-}
-
-// FR-7: the put's liquidity is three lines, its option volume, open interest and spread %, one above the other.
-const LIQUIDITY: readonly LiquiditySeries[] = [
-  { tag: "Vol", name: "daily volume", value: (p) => p.volume, format: (v) => `${count.format(v)} contracts` },
-  { tag: "OI", name: "open interest", value: (p) => p.openInterest, format: (v) => `${count.format(v)} contracts` },
-  { tag: "Spr", name: "spread", value: (p) => p.spreadPercent, format: (v) => `${v.toFixed(1)}% of mid` },
-];
-
 const LIQUIDITY_HEIGHT = 12;
-
-function liquidityLabel(c: ScanCandidate, series: LiquiditySeries): string {
-  const known = c.liquidity.map(series.value).filter((v): v is number => v !== null);
-  const last = known.at(-1);
-  return last === undefined
-    ? `${c.underlying} put: no ${series.name}`
-    : `${c.underlying} put: ${series.name} over ${known.length} days, last ${series.format(last)}`;
-}

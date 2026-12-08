@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 
-import { ApiError, hasApiKey, setApiKey } from "../api/client.ts";
+import { markKeySubmitted, takeKeySubmitted } from "../api/apiKey.ts";
+import { ApiError, setApiKey } from "../api/client.ts";
 import {
   editLeg,
   listCycles,
@@ -14,6 +15,7 @@ import {
   type LegKind,
   type LegRequest,
 } from "../api/positions.ts";
+import { listRuleSets, type RuleSetChoice } from "../api/scanner.ts";
 import { fieldsFor, type LegFormResult } from "../components/legs.ts";
 import { easternToIso } from "../format.ts";
 
@@ -30,17 +32,24 @@ export type LoaderData =
       moreOpen: boolean;
       moreClosed: boolean;
       moreVoided: boolean;
+      /** The saved rule sets a new cycle may pick (FR-26); empty when the key cannot read them, and the default applies. */
+      ruleSets: RuleSetChoice[];
     };
 
 export async function positionsLoader({ request }: LoaderFunctionArgs): Promise<LoaderData> {
-  if (!hasApiKey()) {
-    return { kind: "needs-key" };
-  }
+  // Every read of this one run answers the key this tab's form just submitted, if it did.
+  const call = { signal: request.signal, keySubmitted: takeKeySubmitted("positions") };
   try {
-    const [open, closed, voided] = await Promise.all([
-      listCycles("open", undefined, request.signal),
-      listCycles("closed", undefined, request.signal),
-      listCycles("void", undefined, request.signal),
+    const [open, closed, voided, ruleSets] = await Promise.all([
+      listCycles("open", undefined, call),
+      listCycles("closed", undefined, call),
+      listCycles("void", undefined, call),
+      listRuleSets(call).catch((error: unknown) => {
+        if (error instanceof ApiError && error.category === "Forbidden") {
+          return [];
+        }
+        throw error;
+      }),
     ]);
     return {
       kind: "cycles",
@@ -50,10 +59,10 @@ export async function positionsLoader({ request }: LoaderFunctionArgs): Promise<
       moreOpen: open.nextCursor !== null,
       moreClosed: closed.nextCursor !== null,
       moreVoided: voided.nextCursor !== null,
+      ruleSets,
     };
   } catch (error) {
-    if (error instanceof ApiError && (error.category === "Unauthorized" || error.category === "Forbidden")) {
-      setApiKey(null);
+    if (error instanceof ApiError && error.category === "Unauthorized") {
       return { kind: "needs-key", message: error.message };
     }
     throw error;
@@ -98,7 +107,7 @@ function refusal(error: unknown): LegFormResult {
   throw error;
 }
 
-/** The void and restore forms: nothing is deleted, the record is marked (FR-8). */
+/** The void and restore forms: nothing is deleted, the record is marked (FR-8.3). */
 async function voidOrRestore(intent: string, form: FormData): Promise<LegFormResult> {
   const cycleId = Number(form.get("cycleId"));
   const legId = Number(form.get("legId"));
@@ -127,6 +136,7 @@ export async function positionsAction({ request }: ActionFunctionArgs): Promise<
 
   if (intent === "api-key") {
     setApiKey(textOrUndefined(form.get("apiKey")) ?? null);
+    markKeySubmitted("positions");
     return { ok: true };
   }
 
@@ -144,7 +154,8 @@ export async function positionsAction({ request }: ActionFunctionArgs): Promise<
     if (intent === "edit-leg") {
       await editLeg(Number(cycleId), Number(form.get("legId")), leg);
     } else if (cycleId === "new") {
-      await openCycle(textOrUndefined(form.get("underlying")) ?? "", leg);
+      const ruleSetId = numberOrUndefined(form.get("ruleSetId"));
+      await openCycle(textOrUndefined(form.get("underlying")) ?? "", leg, ruleSetId);
     } else {
       await recordLeg(Number(cycleId), leg);
     }

@@ -7,7 +7,7 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Positions;
 /// <param name="Right">The right of the option the leg sold or settled.</param>
 /// <param name="Strike">The strike sold, or of the option settled; for a share sale, the sale price per share.</param>
 /// <param name="Expiry">The expiry sold, or of the option settled; for a share sale, the date it filled.</param>
-/// <param name="Contracts">The contracts sold, bought back, rolled or settled.</param>
+/// <param name="Contracts">The contracts sold, bought back, rolled or settled: for a settling leg, the ones it settled.</param>
 /// <param name="PremiumPerShare">Premium received per share; 0 when the leg sold nothing.</param>
 /// <param name="BuyBackPerShare">Buy-back paid per share; 0 when the leg bought nothing back.</param>
 /// <param name="Fees">Fees for the whole leg.</param>
@@ -30,7 +30,7 @@ public sealed record ResolvedLeg(
 /// <summary>Legs that make a legal Wheel cycle, resolved, with the cycle's summary.</summary>
 public sealed record ResolvedSequence(IReadOnlyList<ResolvedLeg> Legs, CycleSummary Summary);
 
-// reference: REQUIREMENTS.md FR-8;
+// reference: REQUIREMENTS.md FR-8.1, FR-8.2;
 /// <summary>
 /// Checks a cycle's legs, in the order they happened, and resolves what each one settles. Refusals are field
 /// errors on the leg being entered (the focus); a leg after it that it would make illegal is named under
@@ -84,6 +84,13 @@ public static class LegSequence
                 throw PositionsException.Validation("legs", $"Leg {i + 1} ({Label(input.Kind)}) has a term that is missing or wrong.");
             }
 
+            if (i == focus && open is not null && input.Contracts > open.Contracts
+                && input.Kind is LegKind.BuyToClose or LegKind.Expire or LegKind.Assignment or LegKind.CalledAway)
+            {
+                throw PositionsException.Validation(
+                    "contracts", $"Only {open.Contracts} contract(s) are open; the leg cannot settle {input.Contracts}.");
+            }
+
             cycleLegs.Add(ToCycleLeg(input));
             if (!CycleSummary.TryOf(cycleLegs, out summary, out var error))
             {
@@ -93,7 +100,9 @@ public static class LegSequence
             }
 
             resolved.Add(Resolve(input, open, openedBy, sharesHeld));
-            if (summary.OpenOption is not null && summary.OpenOption != open)
+
+            // A leg that settles part of the option leaves the rest open: it was still opened by the same leg.
+            if (input.Kind is LegKind.SellCashSecuredPut or LegKind.SellCoveredCall or LegKind.Roll)
             {
                 openedBy = i;
             }
@@ -132,6 +141,7 @@ public static class LegSequence
 
         var sells = leg.Kind is LegKind.SellCashSecuredPut or LegKind.SellCoveredCall or LegKind.Roll;
         var buysBack = leg.Kind is LegKind.BuyToClose or LegKind.Roll;
+        var settles = leg.Kind is LegKind.Expire or LegKind.Assignment or LegKind.CalledAway;
 
         if (sells)
         {
@@ -173,6 +183,10 @@ public static class LegSequence
             {
                 Add("contracts", "The contracts must be at least 1.");
             }
+        }
+        else if (settles && leg.Contracts is < 1)
+        {
+            Add("contracts", "The contracts must be at least 1; leave them out to settle every open contract.");
         }
 
         if (buysBack)
@@ -220,9 +234,9 @@ public static class LegSequence
         LegKind.BuyToClose => CycleLeg.BuyToClose(leg.Contracts!.Value, leg.BuyBackPerShare!.Value, leg.Fees),
         LegKind.Roll => CycleLeg.Roll(
             leg.Contracts!.Value, leg.BuyBackPerShare!.Value, leg.Strike!.Value, leg.Expiry!.Value, leg.PremiumPerShare!.Value, leg.Fees),
-        LegKind.Expire => CycleLeg.Expire(),
-        LegKind.Assignment => CycleLeg.Assignment(leg.Fees),
-        LegKind.CalledAway => CycleLeg.CalledAway(leg.Fees),
+        LegKind.Expire => CycleLeg.Expire(leg.Contracts),
+        LegKind.Assignment => CycleLeg.Assignment(leg.Fees, leg.Contracts),
+        LegKind.CalledAway => CycleLeg.CalledAway(leg.Fees, leg.Contracts),
         LegKind.SharesSold => CycleLeg.SharesSold(leg.SalePricePerShare!.Value, leg.Fees),
         _ => throw new ArgumentOutOfRangeException(nameof(leg), leg.Kind, "Unknown leg kind."),
     };
@@ -266,17 +280,18 @@ public static class LegSequence
             default:
                 {
                     var settled = open!;
+                    var contracts = leg.Contracts ?? settled.Contracts;
                     var buyBack = leg.Kind == LegKind.BuyToClose ? leg.BuyBackPerShare!.Value : 0m;
-                    var notional = settled.Strike * Shares * settled.Contracts;
+                    var notional = settled.Strike * Shares * contracts;
                     var net = leg.Kind switch
                     {
-                        LegKind.BuyToClose => -(buyBack * Shares * settled.Contracts) - leg.Fees,
+                        LegKind.BuyToClose => -(buyBack * Shares * contracts) - leg.Fees,
                         LegKind.Assignment => -notional - leg.Fees,
                         LegKind.CalledAway => notional - leg.Fees,
                         _ => -leg.Fees,
                     };
                     return new ResolvedLeg(
-                        leg.Kind, settled.Right, settled.Strike, settled.Expiry, settled.Contracts, 0m, buyBack, leg.Fees, leg.FilledAt,
+                        leg.Kind, settled.Right, settled.Strike, settled.Expiry, contracts, 0m, buyBack, leg.Fees, leg.FilledAt,
                         openedBy, net);
                 }
         }

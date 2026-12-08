@@ -62,7 +62,8 @@ public partial class ProviderSurfaceTests
             "/v1beta1/options/bars",
             "/v1/corporate-actions",
             "/v2/assets",
-            "/v2/options/contracts");
+            "/v2/options/contracts",
+            "/v2/calendar");
     }
 
     [GeneratedRegex(@"^Get[A-Za-z]+Async\z")]

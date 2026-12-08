@@ -17,13 +17,14 @@ public class ApiKeyAuthenticationHandlerTests
     {
         var schemeOptions = A.Fake<IOptionsMonitor<AuthenticationSchemeOptions>>();
         A.CallTo(() => schemeOptions.Get(A<string>._)).Returns(new AuthenticationSchemeOptions());
-        var keyOptions = A.Fake<IOptions<ApiKeyOptions>>();
-        A.CallTo(() => keyOptions.Value).Returns(new ApiKeyOptions
+        var configured = new ApiKeyOptions
         {
             Keys = [new ApiKeyEntry { Name = "reader", Key = ReaderKey, Permissions = ["scanner:read", "history:read"] }],
-        });
+        };
+        var keyOptions = A.Fake<IOptions<ApiKeyOptions>>();
+        A.CallTo(() => keyOptions.Value).Returns(configured);
         var sut = new ApiKeyAuthenticationHandler(
-            schemeOptions, NullLoggerFactory.Instance, UrlEncoder.Default, new ApiKeyStore(keyOptions));
+            schemeOptions, NullLoggerFactory.Instance, UrlEncoder.Default, new ApiKeyStore(keyOptions), keyOptions);
 
         var context = new DefaultHttpContext();
         if (headerValues.Length > 0)
@@ -100,5 +101,31 @@ public class ApiKeyAuthenticationHandlerTests
         result.Principal!.Claims.Should().OnlyContain(c =>
             c.Type == ApiKeyAuthenticationHandler.PermissionClaimType || c.Type == ClaimTypes.Name);
         result.Principal.Claims.Select(c => c.Value).Should().NotContain(v => v.Contains(ReaderKey));
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_ShouldReturnNoResult_WhenAClientHeaderClaimsTheCallIsLocal()
+    {
+        var schemeOptions = A.Fake<IOptionsMonitor<AuthenticationSchemeOptions>>();
+        A.CallTo(() => schemeOptions.Get(A<string>._)).Returns(new AuthenticationSchemeOptions());
+        var configured = new ApiKeyOptions
+        {
+            Keys = [new ApiKeyEntry { Name = "reader", Key = ReaderKey, Permissions = ["scanner:read"] }],
+        };
+        var keyOptions = A.Fake<IOptions<ApiKeyOptions>>();
+        A.CallTo(() => keyOptions.Value).Returns(configured);
+        var sut = new ApiKeyAuthenticationHandler(
+            schemeOptions, NullLoggerFactory.Instance, UrlEncoder.Default, new ApiKeyStore(keyOptions), keyOptions);
+        var context = new DefaultHttpContext();
+        context.Request.Headers["X-Local"] = "true";
+        context.Request.Headers["X-Forwarded-Host"] = "localhost";
+        context.Request.Headers["X-Forwarded-For"] = "127.0.0.1";
+        await sut.InitializeAsync(
+            new AuthenticationScheme(ApiKeyAuthenticationHandler.SchemeName, null, typeof(ApiKeyAuthenticationHandler)),
+            context);
+
+        var claimed = await sut.AuthenticateAsync();
+
+        claimed.None.Should().BeTrue();
     }
 }

@@ -20,7 +20,7 @@
        PackageVersion, every frontend's package.json, the image tag :X.Y.Z and the git
        tag vX.Y.Z all come from it; scripts/check-versions.sh holds them together. -->
   <PropertyGroup>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
 
 </Project>

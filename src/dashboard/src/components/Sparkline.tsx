@@ -1,53 +1,32 @@
+import { sparkPath } from "../charts/scales.ts";
+
 // A small line of a series, oldest on the left (FR-7). A missing value (null) breaks the line rather than reading as
-// zero (FR-17). The label says what the line shows, for anyone who cannot see it.
+// zero (FR-17). The label says what the line shows, for anyone who cannot see it. d3 scales and draws the line.
 
-const WIDTH = 96;
-const HEIGHT = 24;
-
-/** The SVG path of the points, scaled to the box; each run of known values is one segment. */
-function sparkPath(values: readonly (number | null)[], height: number): string {
-  const known = values.filter((v): v is number => v !== null);
-  if (known.length === 0) {
-    return "";
-  }
-  const min = Math.min(...known);
-  const span = Math.max(...known) - min || 1;
-  const step = values.length > 1 ? WIDTH / (values.length - 1) : 0;
-  let path = "";
-  let drawing = false;
-  values.forEach((value, i) => {
-    if (value === null) {
-      drawing = false;
-      return;
-    }
-    const x = (i * step).toFixed(1);
-    const y = (height - ((value - min) / span) * height).toFixed(1);
-    path += `${drawing ? "L" : "M"}${x} ${y}`;
-    drawing = true;
-  });
-  return path;
-}
+const WIDTH = 72;
+const HEIGHT = 18;
 
 export function Sparkline({
   values,
   label,
   height = HEIGHT,
+  width = WIDTH,
 }: {
   values: readonly (number | null)[];
   label: string;
   height?: number;
+  /** The drawing's width; the side panel draws a larger line. */
+  width?: number;
 }) {
-  const path = sparkPath(values, height);
+  const path = sparkPath(values, width, height);
+  const readings = values.map((value) => (value === null ? "missing" : String(value))).join(", ");
   return (
-    <svg
-      className="sparkline"
-      role="img"
-      aria-label={label}
-      width={WIDTH}
-      height={height}
-      viewBox={`-1 -1 ${WIDTH + 2} ${height + 2}`}
-    >
-      {path !== "" && <path d={path} fill="none" stroke="currentColor" strokeWidth="1.2" />}
-    </svg>
+    <span className="sparkline">
+      <svg role="img" aria-label={label} width={width} height={height} viewBox={`-1 -1 ${width + 2} ${height + 2}`}>
+        <title>{label}</title>
+        {path !== "" && <path d={path} fill="none" stroke="currentColor" strokeWidth="1.2" />}
+      </svg>
+      <span className="visually-hidden">{readings === "" ? "no readings" : readings}</span>
+    </span>
   );
 }

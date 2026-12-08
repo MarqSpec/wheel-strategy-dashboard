@@ -1,6 +1,6 @@
 namespace MarqSpec.WheelStrategyDashboard.Core.Data;
 
-/// <summary>What happened to a cycle (FR-8). Stored as text.</summary>
+/// <summary>What happened to a cycle (FR-8.4). Stored as text.</summary>
 public enum CycleChange
 {
     /// <summary>The user marked the cycle void.</summary>
@@ -10,7 +10,7 @@ public enum CycleChange
     Restored,
 }
 
-// reference: REQUIREMENTS.md FR-8;
+// reference: REQUIREMENTS.md FR-8.3, FR-8.4;
 /// <summary>
 /// One void or restore of a cycle, so the cycle's marks stay on record as its legs' terms do (NFR-4). Written once
 /// per change and never updated; a void or restore that changes nothing writes none.

@@ -8,7 +8,7 @@ import { VoidForm } from "./VoidForm.tsx";
 
 // Closed cycles with their realized return. The return's title names the capital and days it was computed
 // on (FR-19). A closed cycle, or a leg of one, recorded by mistake is voided from here as from an open cycle's card
-// (FR-8): voiding the closing leg reopens the cycle, and a void cycle moves to the void list.
+// (FR-8.3): voiding the closing leg reopens the cycle, and a void cycle moves to the void list.
 
 const HOW: Partial<Record<Cycle["legs"][number]["kind"], string>> = {
   expire: "option expired",
@@ -39,7 +39,7 @@ export function ClosedCycles({ cycles }: { cycles: readonly Cycle[] }) {
     });
 
   return (
-    <section aria-labelledby="closed-heading">
+    <section className="panel" aria-labelledby="closed-heading">
       <h2 id="closed-heading">Closed cycles · {cycles.length}</h2>
       {cycles.length === 0 ? (
         <p>No closed cycles yet.</p>

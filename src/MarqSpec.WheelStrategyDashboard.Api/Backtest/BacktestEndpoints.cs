@@ -17,8 +17,15 @@ public static class BacktestEndpoints
     /// <summary>How many runs the list returns when it is not told.</summary>
     public const int DefaultLimit = 20;
 
+    /// <summary>The 409 detail of a cancel once the run has started to store how it ended, complete or failed; the dashboard reads its opening words.</summary>
+    public const string FinishingConflict =
+        "Conflict: that backtest is already finishing, so it can no longer be cancelled; its outcome is being stored.";
+
     // A request is a few hundred bytes; anything far larger is not one.
     private const int MaxBodyBytes = 16 * 1024;
+
+    // No preamble, so the reader does not strip a byte-order mark itself.
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>Maps <c>/api/backtest</c>.</summary>
     public static IEndpointRouteBuilder MapBacktest(this IEndpointRouteBuilder app)
@@ -69,7 +76,9 @@ public static class BacktestEndpoints
             .WithSummary("Cancel the running backtest.")
             .WithDescription(
                 "Asks the run to stop; it is stored as cancelled, with no partial result, once it does. The answer " +
-                "is the run as it stands. 404 when none has that id, 409 when it is not running.")
+                "is the run as it stands. 404 when none has that id, 409 when it is not running, and 409 once it has started " +
+                "to store how it ended, its result or a failure: the run then ends as that save stores it, complete or " +
+                "failed, and the problem's detail begins `Conflict: that backtest is already finishing`.")
             .Produces<BacktestRunView>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -129,10 +138,13 @@ public static class BacktestEndpoints
             return NotFound();
         }
 
-        if (run.Summary.Status != RunStatus.Running || !coordinator.TryCancel(runId))
+        // The coordinator decides against the mark the run sets before it stores how it ended, complete or failed, so a
+        // 202 always ends cancelled and a cancel that store beat is a 409.
+        var outcome = run.Summary.Status == RunStatus.Running ? coordinator.TryCancel(runId) : CancelOutcome.NotRunning;
+        if (outcome != CancelOutcome.Accepted)
         {
             return TypedResults.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflict",
-                detail: "Conflict: that backtest is not running.");
+                detail: outcome == CancelOutcome.Saving ? FinishingConflict : "Conflict: that backtest is not running.");
         }
 
         return TypedResults.Accepted($"/api/backtest/runs/{runId}", run);
@@ -141,11 +153,13 @@ public static class BacktestEndpoints
     private static ProblemHttpResult NotFound() =>
         TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, title: "NotFound", detail: "NotFound: no backtest has that id.");
 
+    // One leading byte-order mark is not part of the request (D-25).
     private static BacktestRequest? Parse(string body)
     {
         try
         {
-            return JsonSerializer.Deserialize(body, BacktestJsonContext.Default.BacktestRequest);
+            return JsonSerializer.Deserialize(body.StartsWith('\uFEFF') ? body[1..] : body,
+                BacktestJsonContext.Default.BacktestRequest);
         }
         catch (JsonException)
         {
@@ -153,7 +167,8 @@ public static class BacktestEndpoints
         }
     }
 
-    // The body as text, or null when it is longer than MaxBodyBytes.
+    // The body as text, or null when it is longer than MaxBodyBytes. It is read as UTF-8 and nothing else, with a
+    // leading byte-order mark kept as U+FEFF: the document reader ignores one, wherever its text comes from (D-25).
     private static async Task<string?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (request.ContentLength > MaxBodyBytes)
@@ -161,7 +176,7 @@ public static class BacktestEndpoints
             return null;
         }
 
-        using var reader = new StreamReader(request.Body, Encoding.UTF8);
+        using var reader = new StreamReader(request.Body, Utf8, detectEncodingFromByteOrderMarks: false);
         var buffer = new char[MaxBodyBytes + 1];
         var read = 0;
         int chunk;

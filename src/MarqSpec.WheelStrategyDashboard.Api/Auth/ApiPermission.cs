@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace MarqSpec.WheelStrategyDashboard.Api.Auth;
 
-// reference: REQUIREMENTS.md §2 (permissions and groups), D-15
+// reference: REQUIREMENTS.md §2 (permissions and groups), D-15, D-24
 /// <summary>
 /// The permissions an API key can hold (REQUIREMENTS.md §2). Each is granted per key, none includes another, and none
 /// places, changes or cancels an order (D-8).
@@ -33,6 +33,9 @@ public enum ApiPermission
 
     /// <summary><c>backtest:run</c>: start and cancel a backtest and load its data (UC-4).</summary>
     BacktestRun,
+
+    /// <summary><c>metrics:read</c>: the Prometheus metrics at <c>GET /metrics</c> (NFR-7, D-24).</summary>
+    MetricsRead,
 }
 
 /// <summary>The wire names of <see cref="ApiPermission"/> and the permission groups of REQUIREMENTS.md §2.</summary>
@@ -59,6 +62,7 @@ public static class PermissionNames
         ApiPermission.HistoryRead => "history:read",
         ApiPermission.BacktestRead => "backtest:read",
         ApiPermission.BacktestRun => "backtest:run",
+        ApiPermission.MetricsRead => "metrics:read",
         _ => throw new ArgumentOutOfRangeException(nameof(permission), permission, "Not a permission REQUIREMENTS.md §2 defines."),
     };
 

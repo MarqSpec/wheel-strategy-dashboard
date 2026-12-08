@@ -723,6 +723,9 @@ public sealed class ScanServiceTests(MigratedDatabaseFixture database)
             DateOnly lastDate, CancellationToken cancellationToken) =>
             inner.GetOptionBarsAsync(contract, firstDate, lastDate, cancellationToken);
 
+        public Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
+            CancellationToken cancellationToken) => inner.GetMarketCalendarAsync(firstDate, lastDate, cancellationToken);
+
         public Task<CorporateActions> GetCorporateActionsAsync(Ticker ticker1, DateOnly firstDate, DateOnly lastDate,
             CancellationToken cancellationToken) => inner.GetCorporateActionsAsync(ticker1, firstDate, lastDate, cancellationToken);
     }

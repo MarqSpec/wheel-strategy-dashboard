@@ -109,7 +109,7 @@ load_calls() {
 # Drop the variables this test sets, so one case cannot leak into the next.
 clear_case_env() {
   local name
-  unset ASPNETCORE_URLS DOTNET_ENVIRONMENT ASPNETCORE_ENVIRONMENT RUN_APP_IMAGE_NAME
+  unset ASPNETCORE_URLS DOTNET_ENVIRONMENT ASPNETCORE_ENVIRONMENT RUN_APP_IMAGE_NAME AllowedHosts
   unset Database__ConnectionString Scanner__ScheduleEnabled History__ReadEnabled
   unset Logging__Console__LogLevel__Default GITHUB_TOKEN npm_config__authToken
   unset DOCKER_STUB_SLEEP DOCKER_STUB_EXIT
@@ -673,6 +673,13 @@ check "a start with only ASPNETCORE_URLS still launches (got $rc)" is "$rc" 0
 check 'a no-key start forwards only ASPNETCORE_URLS, then -- and the image' expect_argv \
   run --rm --network host --name "$TEST_NAME" --label "$TEST_LABEL" -e ASPNETCORE_URLS -- wheel-strategy-dashboard:dev
 check 'it does not invent an ApiKeys variable' lacks "$argv" "ApiKeys__"
+
+# AllowedHosts is a single name, not a Section__Key, and a keyless Production image needs it forwarded.
+extra_env=(ASPNETCORE_URLS="$URL" AllowedHosts=localhost)
+run_raw wheel-strategy-dashboard:dev
+check "a start that sets AllowedHosts still launches (got $rc)" is "$rc" 0
+check 'AllowedHosts is forwarded by name' expect_argv \
+  run --rm --network host --name "$TEST_NAME" --label "$TEST_LABEL" -e ASPNETCORE_URLS -e AllowedHosts -- wheel-strategy-dashboard:dev
 check 'DOTNET_ENVIRONMENT is omitted when unset' lacks_word "$argv" DOTNET_ENVIRONMENT
 
 # ASPNETCORE_ENVIRONMENT is forwarded when set, and DOTNET_ENVIRONMENT is still omitted if unset.

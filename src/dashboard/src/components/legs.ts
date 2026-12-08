@@ -1,7 +1,7 @@
 import type { CycleLeg, LegKind } from "../api/positions.ts";
 import { marketDate } from "../format.ts";
 
-// What the leg form and the tables share about a leg's kind (FR-8).
+// What the leg form and the tables share about a leg's kind (FR-8.1).
 
 export const LEG_LABELS: Record<LegKind, string> = {
   sellCashSecuredPut: "Sell cash-secured put",
@@ -30,11 +30,14 @@ export interface LegFormResult {
 export function fieldsFor(kind: LegKind) {
   const sells = kind === "sellCashSecuredPut" || kind === "sellCoveredCall" || kind === "roll";
   const buysBack = kind === "buyToClose" || kind === "roll";
+  // An expiry, assignment or called away may settle part of the open option; left blank, it settles all.
+  const settles = kind === "expire" || kind === "assignment" || kind === "calledAway";
   return {
     strike: sells,
     expiry: sells,
     premiumPerShare: sells,
-    contracts: sells || buysBack,
+    contracts: sells || buysBack || settles,
+    contractsOptional: settles,
     buyBackPerShare: buysBack,
     salePricePerShare: kind === "sharesSold",
     fees: kind !== "expire",

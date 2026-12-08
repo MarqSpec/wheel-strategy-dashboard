@@ -113,6 +113,83 @@ public sealed class HistoryServiceTests(MigratedDatabaseFixture database)
         await write.SaveChangesAsync();
     }
 
+    // A put assigned 10 days before its expiry, its shares then sold: an early assignment. With
+    // voidEarly, that assignment is voided as a mistake and the put is assigned on its expiry date instead.
+    private async Task SaveEarlyAssignedCycleAsync(ScanRun run, ScanCandidate linked, DateTimeOffset closed, bool voidEarly = false)
+    {
+        var opened = closed.AddDays(-28);
+        var assigned = new DateTimeOffset(linked.Expiry.AddDays(-10), new TimeOnly(15, 0), TimeSpan.Zero);
+        Leg Leg(LegKind kind, DateTimeOffset filledAt) => new()
+        {
+            Kind = kind,
+            Underlying = linked.Underlying,
+            Strike = linked.Strike,
+            Expiry = linked.Expiry,
+            Right = Core.Wheel.OptionRight.Put,
+            Contracts = 1,
+            PremiumPerShare = kind == LegKind.SellCashSecuredPut ? 1.00m : 0m,
+            FilledAt = filledAt,
+        };
+        var early = Leg(LegKind.Assignment, assigned);
+        await using var write = database.NewContext();
+        var cycle = new WheelCycle
+        {
+            Underlying = linked.Underlying,
+            OpenedAt = opened,
+            ClosedAt = closed,
+            SavedRuleSetId = run.SavedRuleSetId,
+            ScanCandidateId = linked.Id,
+            Legs =
+            {
+                Leg(LegKind.SellCashSecuredPut, opened),
+                early,
+                new Leg
+                {
+                    Kind = LegKind.SharesSold, Underlying = linked.Underlying, Strike = linked.Strike, Expiry = DateOnly.FromDateTime(closed.UtcDateTime),
+                    Right = Core.Wheel.OptionRight.Call, Contracts = 1, FilledAt = closed,
+                },
+            },
+        };
+        if (voidEarly)
+        {
+            early.VoidedAt = assigned.AddDays(1);
+            early.VoidReason = "Entered before the real assignment (synthetic)";
+            // Assigned at 3 PM New York time on its expiry date: not early.
+            cycle.Legs.Add(Leg(LegKind.Assignment, new DateTimeOffset(linked.Expiry, new TimeOnly(19, 0), TimeSpan.Zero)));
+        }
+
+        write.Add(cycle);
+        await write.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Measure_ShouldNotMarkACycle_WhenItsOnlyEarlyAssignmentIsVoid()
+    {
+        var voided = Candidate("VOID", 40m, new DateOnly(2026, 4, 17), Quoted);
+        var run = await SaveRunAsync(voided);
+        await SaveEarlyAssignedCycleAsync(run, voided, new DateTimeOffset(2026, 4, 22, 19, 0, 0, TimeSpan.Zero), voidEarly: true);
+
+        var view = await MeasureAsync("VOID");
+
+        view.ProjectedVsRealized.Cycles.Select(c => (c.ScanCandidateId, c.EarlyAssignment))
+            .Should().BeEquivalentTo([(voided.Id, false)]);
+    }
+
+    [Fact]
+    public async Task Measure_ShouldMarkACycle_WhenItsPutWasAssignedBeforeExpiry()
+    {
+        var early = Candidate("ERLY", 40m, new DateOnly(2026, 4, 17), Quoted);
+        var held = Candidate("ERLY", 41m, MayExpiry, Quoted);
+        var run = await SaveRunAsync(early, held);
+        await SaveEarlyAssignedCycleAsync(run, early, new DateTimeOffset(2026, 4, 22, 19, 0, 0, TimeSpan.Zero));
+        await SaveClosedCycleAsync(run, held, new DateTimeOffset(2026, 4, 29, 19, 0, 0, TimeSpan.Zero));
+
+        var view = await MeasureAsync("ERLY");
+
+        view.ProjectedVsRealized.Cycles.Select(c => (c.ScanCandidateId, c.EarlyAssignment))
+            .Should().BeEquivalentTo([(early.Id, true), (held.Id, false)]);
+    }
+
     [Fact]
     public async Task ReadDue_ShouldStoreTheExpiredPutsPathOnce_AndLeaveTheOneNotYetSettled()
     {
@@ -450,6 +527,9 @@ public sealed class HistoryServiceTests(MigratedDatabaseFixture database)
             [.. (await market.GetOptionBarsAsync(contract, firstDate, lastDate, cancellationToken))
                 .Select(b => b with { Provenance = b.Provenance with { Freshness = option } })];
 
+        public Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
+            CancellationToken cancellationToken) => market.GetMarketCalendarAsync(firstDate, lastDate, cancellationToken);
+
         public Task<CorporateActions> GetCorporateActionsAsync(
             Ticker ticker, DateOnly firstDate, DateOnly lastDate, CancellationToken cancellationToken) =>
             market.GetCorporateActionsAsync(ticker, firstDate, lastDate, cancellationToken);
@@ -495,6 +575,9 @@ public sealed class HistoryServiceTests(MigratedDatabaseFixture database)
         public async Task<IReadOnlyList<OptionBar>> GetOptionBarsAsync(
             OptionSymbol contract, DateOnly firstDate, DateOnly lastDate, CancellationToken cancellationToken) =>
             Mine(contract.Root) && empty ? [] : await market.GetOptionBarsAsync(contract, firstDate, lastDate, cancellationToken);
+
+        public Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
+            CancellationToken cancellationToken) => market.GetMarketCalendarAsync(firstDate, lastDate, cancellationToken);
 
         public Task<CorporateActions> GetCorporateActionsAsync(
             Ticker ticker, DateOnly firstDate, DateOnly lastDate, CancellationToken cancellationToken) =>

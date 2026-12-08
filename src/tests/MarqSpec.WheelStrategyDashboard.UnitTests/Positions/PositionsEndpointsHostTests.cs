@@ -58,7 +58,7 @@ public sealed class PositionsEndpointsHostTests : IDisposable
     public void Dispose() => _factory.Dispose();
 
     private static CycleView View() => new(
-        3, "SYN", CycleState.Open, Filled, null, new RuleSetView(1, "Default", RuleSet.Default), null, 210m, 0, null, 107.9m, 110m,
+        3, "SYN", CycleState.Open, Filled, null, new RuleSetView(1, 1, 1, "Default", RuleSet.Default, Filled, null), null, 210m, 0, null, 107.9m, 110m,
         new OpenOptionView(OptionRight.Put, 110m, new DateOnly(2026, 3, 20), 1, 2.10m, 18),
         CyclePrices.None,
         [new CutoffView(CutoffKind.ProfitTake, true, 1.05m, null, null, null)],
@@ -112,6 +112,21 @@ public sealed class PositionsEndpointsHostTests : IDisposable
         var text = await response.Content.ReadAsStringAsync();
         text.Should().Contain("\"state\":\"open\"").And.Contain("\"kind\":\"sellCashSecuredPut\"")
             .And.Contain("\"kind\":\"profitTake\"").And.Contain("\"nextCursor\":3");
+    }
+
+    [Fact]
+    public async Task ListCycles_ShouldWriteTimestampsInUtcEndingInZ_WhenAValueHasAnotherOffset()
+    {
+        var closed = new DateTimeOffset(2026, 3, 20, 16, 0, 0, TimeSpan.FromHours(-4));
+        A.CallTo(() => _cycles.ListAsync(A<CycleFilter>._, A<int>._, A<long?>._, A<CancellationToken>._))
+            .Returns(new CyclePage([View() with { ClosedAt = closed }, View()], null));
+
+        using var response = await SendAsync(HttpMethod.Get, "/api/positions/cycles", ReaderKey);
+
+        var text = await response.Content.ReadAsStringAsync();
+        text.Should().Contain("\"openedAt\":\"2026-03-02T15:00:00Z\"").And.Contain("\"filledAt\":\"2026-03-02T15:00:00Z\"")
+            .And.Contain("\"closedAt\":\"2026-03-20T20:00:00Z\"").And.Contain("\"closedAt\":null")
+            .And.Contain("\"expiry\":\"2026-03-20\"").And.NotContain("+00:00").And.NotContain("-04:00");
     }
 
     [Fact]
@@ -205,14 +220,6 @@ public sealed class PositionsEndpointsHostTests : IDisposable
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    [Fact]
-    public async Task ListRuleSets_ShouldNeedPositionsRead_WhenTheKeyOnlyReadsTheScanner()
-    {
-        using var response = await SendAsync(HttpMethod.Get, "/api/rules", ScannerKey);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
     [Theory]
     [InlineData("POST", "/api/positions/cycles/3/legs")]
     [InlineData("PUT", "/api/positions/cycles/3/legs/9")]
@@ -247,6 +254,26 @@ public sealed class PositionsEndpointsHostTests : IDisposable
                 3,
                 A<LegInput>.That.Matches(leg => leg.Kind == LegKind.SharesSold && leg.SalePricePerShare == 108.4m && leg.Fees == 1.3m),
                 A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    // The binder ignores one leading byte-order mark too, as the scanner and backtest routes do (D-25).
+    [Fact]
+    public async Task RecordLeg_ShouldIgnoreOneLeadingByteOrderMark_WhenTheBodyStartsWithOne()
+    {
+        A.CallTo(() => _cycles.RecordLegAsync(3, A<LegInput>._, A<CancellationToken>._)).Returns(View());
+        using var client = _factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/positions/cycles/3/legs")
+        {
+            Content = new StringContent("\uFEFF{\"kind\":\"expire\",\"filledAt\":\"2026-03-02T15:00:00Z\"}",
+                System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(ApiKeyAuthenticationHandler.HeaderName, WriterKey);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        A.CallTo(() => _cycles.RecordLegAsync(3, A<LegInput>.That.Matches(leg => leg.Kind == LegKind.Expire), A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 

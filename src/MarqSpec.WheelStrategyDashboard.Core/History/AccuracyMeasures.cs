@@ -17,6 +17,9 @@ namespace MarqSpec.WheelStrategyDashboard.Core.History;
 /// <param name="Profit">What the cycle earned, in dollars, net of fees.</param>
 /// <param name="Capital">The put's collateral, in dollars.</param>
 /// <param name="DaysHeld">Calendar days from open to close.</param>
+/// <param name="EarlyAssignment">
+/// True when a counted assignment or called away of the cycle was filled before its option's expiry.
+/// </param>
 public sealed record LinkedCycleResult(
     long CycleId,
     string Underlying,
@@ -31,7 +34,8 @@ public sealed record LinkedCycleResult(
     decimal? RealizedAnnualizedReturn,
     decimal Profit,
     decimal Capital,
-    int DaysHeld);
+    int DaysHeld,
+    bool EarlyAssignment = false);
 
 /// <summary>Projected against realized return over the closed linked cycles.</summary>
 /// <param name="SampleSize">How many cycles.</param>

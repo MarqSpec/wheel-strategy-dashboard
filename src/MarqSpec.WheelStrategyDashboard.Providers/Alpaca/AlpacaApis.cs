@@ -35,8 +35,8 @@ internal interface IAlpacaMarketDataApi
 }
 
 /// <summary>
-/// The two read-only reference endpoints of Alpaca's Trading API host: the optionable universe and contract open
-/// interest. Nothing else of that host is declared, and nothing here may write (D-8).
+/// The three read-only reference endpoints of Alpaca's Trading API host: the optionable universe, contract open
+/// interest and the market calendar. Nothing else of that host is declared, and nothing here may write (D-8).
 /// </summary>
 // reference: INTERFACES.md Interface A
 internal interface IAlpacaReferenceApi
@@ -51,4 +51,8 @@ internal interface IAlpacaReferenceApi
         [AliasAs("expiration_date")] string? expirationDate, [AliasAs("expiration_date_gte")] string? firstExpiry,
         [AliasAs("expiration_date_lte")] string? lastExpiry, [AliasAs("status")] string? status, [AliasAs("limit")] int limit,
         [AliasAs("page_token")] string? pageToken, CancellationToken cancellationToken);
+
+    [Get("/v2/calendar")]
+    Task<IReadOnlyList<AlpacaCalendarDay>> GetCalendarAsync([AliasAs("start")] string start, [AliasAs("end")] string end,
+        CancellationToken cancellationToken);
 }

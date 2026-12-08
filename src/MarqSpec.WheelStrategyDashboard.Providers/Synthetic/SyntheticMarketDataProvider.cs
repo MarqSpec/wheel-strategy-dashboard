@@ -5,7 +5,8 @@ namespace MarqSpec.WheelStrategyDashboard.Providers.Synthetic;
 /// <summary>
 /// A deterministic synthetic market (UC-5, FR-16): a fixed universe of made-up tickers whose prices, chains and
 /// dividends follow from the seed alone, so the same seed and clock always give the same market (NFR-5).
-/// Everything it returns is <see cref="Freshness.Simulated"/>. It has no splits, and prices are unadjusted.
+/// Everything it returns is <see cref="Freshness.Simulated"/>. It has no splits, and prices are unadjusted. Its
+/// calendar is <see cref="SyntheticCalendar"/>; its bars still fall on every weekday, that calendar's holidays included.
 /// </summary>
 public sealed class SyntheticMarketDataProvider : IMarketDataProvider
 {
@@ -200,6 +201,24 @@ public sealed class SyntheticMarketDataProvider : IMarketDataProvider
         }
 
         return Task.FromResult<IReadOnlyList<OptionBar>>(bars);
+    }
+
+    public Task<IReadOnlyList<MarketSession>> GetMarketCalendarAsync(DateOnly firstDate, DateOnly lastDate,
+        CancellationToken cancellationToken)
+    {
+        RequireRange(firstDate, lastDate);
+        cancellationToken.ThrowIfCancellationRequested();
+        var provenance = Now();
+        var sessions = new List<MarketSession>();
+        for (var day = firstDate; day <= lastDate; day = day.AddDays(1))
+        {
+            if (SyntheticCalendar.CloseOf(day) is { } close)
+            {
+                sessions.Add(new MarketSession(day, SyntheticCalendar.Open, close, provenance));
+            }
+        }
+
+        return Task.FromResult<IReadOnlyList<MarketSession>>(sessions);
     }
 
     public Task<CorporateActions> GetCorporateActionsAsync(Ticker ticker, DateOnly firstDate, DateOnly lastDate,

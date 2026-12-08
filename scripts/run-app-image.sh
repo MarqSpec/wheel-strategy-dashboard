@@ -13,8 +13,9 @@
 # reachable on the host's loopback; with it, the image reaches the job's Postgres at localhost. ASPNETCORE_URLS
 # must bind 127.0.0.1, localhost or [::1], because host networking would otherwise expose every interface.
 # Only the prefixes in ALLOWED_CONFIG_SECTIONS are forwarded, not every X__y variable. That list is every
-# bound options section in the app plus Logging (the host section the tests raise). A new bound section must
-# be added here in the same PR; scripts/tests/run-app-image.test.sh fails when one is missing.
+# bound options section in the app plus Logging (the host section the tests raise). AllowedHosts is forwarded
+# too, as the bare name rather than a Section__Key prefix, because a keyless API outside Development needs it.
+# A new bound section must be added here in the same PR; scripts/tests/run-app-image.test.sh fails when one is missing.
 #
 # Each run uses a deterministic container name (run-app-image-<pid>-<random>, or RUN_APP_IMAGE_NAME) and the
 # label dev.wheel-strategy-dashboard.run-app-image=1. A trap on EXIT/INT/TERM runs `docker stop` and `docker rm -f` on that
@@ -86,6 +87,7 @@ fi
 # Bound options sections (AddOptions / GetSection / BindConfiguration) plus Logging. Keep in C locale order.
 # A new bound section must be added here in the same PR.
 ALLOWED_CONFIG_SECTIONS=(
+  AllowedHosts
   Alpaca
   ApiKeys
   Backtest
@@ -104,6 +106,10 @@ allowed_config_name() {
     case "$name" in
       "${section}"__*) return 0 ;;
     esac
+    # AllowedHosts is one value, not Section__Key. The other sections stay prefixes.
+    if [ "$section" = AllowedHosts ] && [ "$name" = AllowedHosts ]; then
+      return 0
+    fi
   done
   return 1
 }

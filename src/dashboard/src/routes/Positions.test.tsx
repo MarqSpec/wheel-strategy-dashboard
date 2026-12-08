@@ -12,19 +12,24 @@ import {
   closed,
   closedWithVoidLeg,
   page,
+  partlyAssigned,
   putOpen,
   putWithVoidExpiry,
   soldClosed,
+  threePutsOpen,
   voidClosed,
   voidCycle,
 } from "../test/cycles.ts";
+import { ruleSets } from "../test/scans.ts";
 import { server } from "../test/server.ts";
 import { Positions, PositionsLoading } from "./Positions.tsx";
 import { positionsAction, positionsLoader } from "./positionsData.ts";
 
 const KEY = "synthetic-test-key-0123456789abcdef0123";
 
-function renderPositions() {
+/** Renders the tab; the rule sets a new cycle picks from are the synthetic ones unless a test answers otherwise. */
+function renderPositions(answerRuleSets: () => Response = () => HttpResponse.json(ruleSets)) {
+  server.use(http.get("/api/rules/", answerRuleSets));
   const Stub = createRoutesStub([
     {
       path: "/positions",
@@ -78,7 +83,8 @@ async function recordLeg(user: ReturnType<typeof userEvent.setup>, kind: string,
 }
 
 describe("Positions", () => {
-  it("should ask for the API key when none has been entered", async () => {
+  it("should ask for the API key when the API answers 401", async () => {
+    server.use(http.get("/api/positions/cycles", () => new HttpResponse(null, { status: 401 })));
     renderPositions();
 
     expect(await screen.findByLabelText("API key")).toBeInTheDocument();
@@ -88,7 +94,11 @@ describe("Positions", () => {
     let presented: string | null = null;
     server.use(
       http.get("/api/positions/cycles", ({ request }) => {
-        presented = request.headers.get("X-Api-Key");
+        const key = request.headers.get("X-Api-Key");
+        if (key === null) {
+          return new HttpResponse(null, { status: 401 });
+        }
+        presented = key;
         return HttpResponse.json(page([]));
       }),
     );
@@ -153,6 +163,7 @@ describe("Positions", () => {
 
     expect(posted[0]).toEqual({
       underlying: "GLBX",
+      ruleSetId: 1,
       leg: {
         kind: "sellCashSecuredPut",
         filledAt: "2026-10-20T10:00:00-04:00",
@@ -174,6 +185,7 @@ describe("Positions", () => {
     const cycle = await screen.findByRole("article", { name: /1 cutoff hit/ });
     const table = within(cycle).getByRole("table", { name: /Cutoffs on the open covered call/ });
     const hit = within(table).getByRole("row", { name: /^Profit-take at 50% of max profit/ });
+    expect(within(hit).getByText("HIT")).toBeInTheDocument();
     expect(within(hit).getByText(/^Hit: Profit-take at 50% of max profit/)).toBeInTheDocument();
     expect(within(table).getAllByText("not hit")).toHaveLength(3);
   });
@@ -182,18 +194,49 @@ describe("Positions", () => {
     setApiKey(KEY);
     const older: Cycle = {
       ...putOpen,
-      prices: { ...putOpen.prices, underlying: { value: 113.5, freshness: "delayed", asOf: "2026-12-08T15:15:00+00:00" } },
+      prices: { ...putOpen.prices, underlying: { value: 113.5, freshness: "delayed", asOf: "2026-12-08T15:15:00Z" } },
     };
     const newer: Cycle = {
       ...putOpen,
       id: 98,
       underlying: "WHLX",
-      prices: { ...putOpen.prices, underlying: { value: 41.2, freshness: "delayed", asOf: "2026-12-08T16:05:00+00:00" } },
+      prices: { ...putOpen.prices, underlying: { value: 41.2, freshness: "delayed", asOf: "2026-12-08T16:05:00Z" } },
     };
     serveCycles([{ open: [older, newer], closed: [] }]);
     renderPositions();
 
     expect(await screen.findByText(/prices as of 11:05 ET$/)).toBeInTheDocument();
+  });
+
+  // FR-17: the tab badges its prices wherever they are not live (UC-2).
+  const quotedAs = (cycle: Cycle, freshness: "delayed" | "simulated"): Cycle => ({
+    ...cycle,
+    prices: {
+      underlying: cycle.prices.underlying && { ...cycle.prices.underlying, freshness },
+      optionBuyBack: cycle.prices.optionBuyBack && { ...cycle.prices.optionBuyBack, freshness },
+      entry: cycle.prices.entry && { ...cycle.prices.entry, freshness },
+    },
+  });
+
+  it("should show the DELAYED badge with the prices' time when the prices are delayed", async () => {
+    setApiKey(KEY);
+    serveCycles([{ open: [quotedAs(putOpen, "delayed")], closed: [] }]);
+    renderPositions();
+
+    const badge = await screen.findByText("DELAYED");
+    expect(badge).toHaveClass("badge");
+    expect(badge.closest("p")).toHaveTextContent(/^DELAYED prices as of 10:15 ET$/);
+  });
+
+  it("should show the SIMULATED badge when the prices come from the synthetic market", async () => {
+    setApiKey(KEY);
+    serveCycles([{ open: [quotedAs(putOpen, "simulated")], closed: [] }]);
+    renderPositions();
+
+    const badge = await screen.findByText("SIMULATED");
+    expect(badge).toHaveClass("badge", "badge--simulated");
+    expect(badge.closest("p")).toHaveTextContent(/^SIMULATED prices as of 10:15 ET$/);
+    expect(screen.queryByText("DELAYED")).not.toBeInTheDocument();
   });
 
   it("should time a hit profit-take by the option's buy-back price and strike tested by the underlying's", async () => {
@@ -202,8 +245,8 @@ describe("Positions", () => {
       ...callOpen,
       prices: {
         ...callOpen.prices,
-        underlying: { value: 114.9, freshness: "delayed", asOf: "2026-12-08T15:15:00+00:00" },
-        optionBuyBack: { value: 0.88, freshness: "delayed", asOf: "2026-12-08T15:45:00+00:00" },
+        underlying: { value: 114.9, freshness: "delayed", asOf: "2026-12-08T15:15:00Z" },
+        optionBuyBack: { value: 0.88, freshness: "delayed", asOf: "2026-12-08T15:45:00Z" },
       },
       cutoffs: callOpen.cutoffs.map((c) => (c.kind === "strikeTested" ? { ...c, current: 114.9, hit: true } : c)),
     };
@@ -329,6 +372,60 @@ describe("Positions", () => {
     expect(within(row).getByText("shares sold")).toBeInTheDocument();
     expect(within(row).getByText("+$118.05")).toBeInTheDocument();
     expect(posted[0]).toEqual({ kind: "sharesSold", filledAt: "2026-12-21T10:00:00-05:00", fees: 1.3, salePricePerShare: 108.4 });
+  });
+
+  // an assignment may settle part of the put; the rest stays open beside the shares.
+  it("should send the contracts settled and hold shares beside the rest of the put when part of a put is assigned", async () => {
+    setApiKey(KEY);
+    const posted = serveCycles([
+      { open: [threePutsOpen], closed: [] },
+      { open: [partlyAssigned], closed: [] },
+    ]);
+    const user = userEvent.setup();
+    renderPositions();
+    await screen.findByRole("article", { name: /GLBX · put open/ });
+
+    await recordLeg(user, "Assignment", {
+      Cycle: "7",
+      "Contracts settled (blank for every open contract)": "1",
+      Fees: "0",
+      "Fill time (ET)": "2026-11-20T16:00",
+    });
+
+    const card = await screen.findByRole("article", { name: /GLBX · 100 shares held, put open/ });
+    const row = within(card).getByRole("row", { name: /Assignment/ });
+    expect(within(row).getByText("100 shares at 110.00")).toBeInTheDocument();
+    expect(posted[0]).toEqual({ kind: "assignment", filledAt: "2026-11-20T16:00:00-05:00", fees: 0, contracts: 1 });
+  });
+
+  it("should leave the contracts out so every open contract is settled when the settled count is blank", async () => {
+    setApiKey(KEY);
+    const posted = serveCycles([
+      { open: [threePutsOpen], closed: [] },
+      { open: [partlyAssigned], closed: [] },
+    ]);
+    const user = userEvent.setup();
+    renderPositions();
+    await screen.findByRole("article", { name: /GLBX · put open/ });
+
+    await recordLeg(user, "Assignment", { Cycle: "7", Fees: "0", "Fill time (ET)": "2026-11-20T16:00" });
+
+    await screen.findByRole("article", { name: /GLBX · 100 shares held/ });
+    expect(posted[0]).toEqual({ kind: "assignment", filledAt: "2026-11-20T16:00:00-05:00", fees: 0 });
+  });
+
+  // an assignment filled before its option's expiry is accepted and marked early.
+  it("should mark an assignment early when it was filled before the option's expiry", async () => {
+    setApiKey(KEY);
+    const early = { ...assigned, legs: assigned.legs.map((l) => (l.kind === "assignment" ? { ...l, early: true } : l)) };
+    serveCycles([{ open: [early, { ...putOpen, id: 8, underlying: "WAYN" }], closed: [] }]);
+    renderPositions();
+
+    const card = await screen.findByRole("article", { name: /GLBX/ });
+    const row = within(card).getByRole("row", { name: /Assignment/ });
+    expect(within(row).getByText("early")).toHaveAttribute("title", "Filled before the option's expiry, 2026-11-20");
+    const other = await screen.findByRole("article", { name: /WAYN/ });
+    expect(within(other).queryByText("early")).not.toBeInTheDocument();
   });
 
   it("should keep a void leg listed and struck through, with its reason and a restore, when a leg is void", async () => {
@@ -545,5 +642,70 @@ describe("Positions", () => {
 
     expect(await within(row).findByRole("alert")).toHaveTextContent("Leg 2 (expire): The leg settles no open option.");
     expect(restored).toBe("7/6");
+  });
+  it("should open a new cycle under the saved rule set picked, and show the version it keeps", async () => {
+    setApiKey(KEY);
+    const posted = serveCycles([
+      { open: [], closed: [] },
+      { open: [{ ...putOpen, ruleSet: { ...putOpen.ruleSet, id: 2, version: 3, name: "Short dated" } }], closed: [] },
+    ]);
+    const user = userEvent.setup();
+    renderPositions();
+    expect(await screen.findByText("No cycles recorded yet")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Record a leg" }));
+    const picker = within(screen.getByRole("form", { name: "Record a leg" })).getByLabelText("Rule set");
+    expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default", "Short dated"]);
+    expect(picker).toHaveValue("1");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await recordLeg(user, "Sell cash-secured put", {
+      Underlying: "GLBX",
+      "Rule set": "Short dated",
+      Strike: "110",
+      Expiry: "2026-11-20",
+      "Premium / share": "2.80",
+      "Fill time (ET)": "2026-10-20T10:00",
+    });
+
+    expect(await screen.findByRole("article", { name: /rule set Short dated v3/ })).toBeInTheDocument();
+    expect(posted[0]).toMatchObject({ underlying: "GLBX", ruleSetId: 2 });
+  });
+
+  it("should offer the default rule set alone, and send none, when the key cannot read the saved ones", async () => {
+    setApiKey(KEY);
+    const posted = serveCycles([
+      { open: [], closed: [] },
+      { open: [putOpen], closed: [] },
+    ]);
+    const user = userEvent.setup();
+    renderPositions(() => HttpResponse.json({ title: "Forbidden", status: 403 }, { status: 403 }));
+    expect(await screen.findByText("No cycles recorded yet")).toBeInTheDocument();
+
+    await recordLeg(user, "Sell cash-secured put", {
+      Underlying: "GLBX",
+      Strike: "110",
+      Expiry: "2026-11-20",
+      "Premium / share": "2.80",
+      "Fill time (ET)": "2026-10-20T10:00",
+    });
+    await screen.findByRole("article", { name: /GLBX/ });
+
+    expect(posted[0]).not.toHaveProperty("ruleSetId");
+  });
+
+  it("should offer no rule set when a leg is recorded on a cycle that is already open", async () => {
+    setApiKey(KEY);
+    serveCycles([{ open: [putOpen], closed: [] }]);
+    const user = userEvent.setup();
+    renderPositions();
+    await screen.findByRole("article", { name: /GLBX/ });
+
+    await user.click(screen.getByRole("button", { name: "Record a leg" }));
+    const form = screen.getByRole("form", { name: "Record a leg" });
+    await user.selectOptions(within(form).getByLabelText("Leg"), "Buy to close");
+    await user.selectOptions(within(form).getByLabelText("Cycle"), "7");
+
+    expect(within(form).queryByLabelText("Rule set")).not.toBeInTheDocument();
   });
 });

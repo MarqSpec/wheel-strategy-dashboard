@@ -13,8 +13,8 @@ const assumptions = [
 export function backtestSummary(partial: Partial<BacktestRunSummary> = {}): BacktestRunSummary {
   return {
     id: 7,
-    startedAt: "2026-12-08T14:52:00+00:00",
-    completedAt: "2026-12-08T14:53:10+00:00",
+    startedAt: "2026-12-08T14:52:00Z",
+    completedAt: "2026-12-08T14:53:10Z",
     status: "complete",
     stopReason: null,
     ruleSetId: 1,

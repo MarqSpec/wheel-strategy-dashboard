@@ -23,6 +23,18 @@ public sealed class BacktestDataOptions
     [Range(typeof(decimal), "5", "100")]
     public decimal StrikeBandPercent { get; set; } = 30m;
 
-    /// <summary>The settings a run is loaded and priced with.</summary>
-    public BacktestDataSettings ToSettings() => new(RiskFreeRate, SpreadPercent, StrikeBandPercent);
+    /// <summary>
+    /// How many years of cached bars, option bars and dividends are kept. Default 3, the longest range one backtest
+    /// may cover (<see cref="BacktestService.MaxDays"/>), so a run's early sessions are not purged and fetched again.
+    /// A session dated before today's New York date minus this many years is purged. 1 to 10.
+    /// </summary>
+    [Range(1, 10)]
+    public int RetentionYears { get; set; } = 3;
+
+    /// <summary>The first session that is still kept when <paramref name="today"/> is the New York date.</summary>
+    public DateOnly RetentionCutoff(DateOnly today) => today.AddYears(-RetentionYears);
+
+    /// <summary>The settings a run is loaded and priced with. A blank <paramref name="feed"/> is <see cref="BacktestFeeds.Synthetic"/>.</summary>
+    public BacktestDataSettings ToSettings(string? feed = null) =>
+        new(RiskFreeRate, SpreadPercent, StrikeBandPercent, string.IsNullOrWhiteSpace(feed) ? BacktestFeeds.Synthetic : feed);
 }

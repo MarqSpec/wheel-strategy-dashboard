@@ -2,11 +2,12 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace MarqSpec.WheelStrategyDashboard.Core.Wheel;
 
-// reference: REQUIREMENTS.md Glossary (cost basis, breakeven, cycle); FR-8, FR-9;
+// reference: REQUIREMENTS.md Glossary (cost basis, breakeven, cycle); FR-8.2, FR-9;
 /// <summary>
 /// A Wheel cycle's numbers, read from its legs in order. Net premium is every premium received less every
 /// buy-back and every fee in the cycle, in dollars; cost basis per share is the assignment strike less that net
-/// premium spread over the shares assigned.
+/// premium spread over the shares assigned. A leg that settles part of the open option leaves the rest open on the
+/// same terms, so a cycle can hold shares and an open put at once.
 /// </summary>
 /// <param name="NetPremium">Premium received less buy-backs and all fees, in dollars.</param>
 /// <param name="SharesHeld">Shares held now: assigned and not yet called away or sold.</param>
@@ -14,8 +15,8 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Wheel;
 /// <param name="OpenOption">The short option still open, or null.</param>
 /// <param name="CostBasis">Per share, once shares were assigned; null before.</param>
 /// <param name="Breakeven">
-/// Per share: the cost basis while shares are held, or the open put's strike less the net premium per share
-/// before assignment; null when neither applies.
+/// Per share: the cost basis while shares are held, even with part of the put still open, or the open put's strike
+/// less the net premium per share of its open contracts before any assignment; null when neither applies.
 /// </param>
 /// <param name="IsClosed">True once no shares are held and no option is open.</param>
 /// <param name="RealizedProfit">In dollars, once the cycle is closed; null while it is open.</param>
@@ -104,7 +105,7 @@ public sealed record CycleSummary(
                 LegKind.SellCoveredCall => SellCoveredCall(leg),
                 LegKind.BuyToClose => BuyToClose(leg),
                 LegKind.Roll => Roll(leg),
-                LegKind.Expire => Expire(),
+                LegKind.Expire => Expire(leg),
                 LegKind.Assignment => Assign(leg),
                 LegKind.CalledAway => CallAway(leg),
                 LegKind.SharesSold => SellShares(leg),
@@ -156,21 +157,27 @@ public sealed record CycleSummary(
 
         private string? BuyToClose(CycleLeg leg)
         {
-            if (Open(leg.Contracts, right: null, out var open) is { } error)
+            if (Settled(leg.Contracts, right: null, out var settled) is { } error)
             {
                 return error;
             }
 
-            _net -= (leg.BuyBackPerShare * Shares * open.Contracts) + leg.Fees;
-            Close();
+            _net -= (leg.BuyBackPerShare * Shares * settled) + leg.Fees;
+            Close(settled);
             return null;
         }
 
         private string? Roll(CycleLeg leg)
         {
-            if (Open(leg.Contracts, right: null, out var open) is { } error)
+            if (Open(right: null, out var open) is { } error)
             {
                 return error;
+            }
+
+            // One cycle holds one open option, so a roll moves every open contract.
+            if (leg.Contracts != open.Contracts)
+            {
+                return "The leg's contracts do not match the open option's.";
             }
 
             _net += ((leg.PremiumPerShare - leg.BuyBackPerShare) * Shares * open.Contracts) - leg.Fees;
@@ -178,45 +185,45 @@ public sealed record CycleSummary(
             return null;
         }
 
-        private string? Expire()
+        private string? Expire(CycleLeg leg)
         {
-            if (Open(contracts: null, right: null, out _) is { } error)
+            if (Settled(leg.Contracts, right: null, out var settled) is { } error)
             {
                 return error;
             }
 
-            Close();
+            Close(settled);
             return null;
         }
 
         private string? Assign(CycleLeg leg)
         {
-            if (Open(contracts: null, OptionRight.Put, out var put) is { } error)
+            if (Settled(leg.Contracts, OptionRight.Put, out var settled) is { } error)
             {
                 return error;
             }
 
-            var bought = put.Contracts * Shares;
+            var bought = settled * Shares;
             _sharesHeld += bought;
             _sharesAssigned += bought;
-            _assignmentCost += put.Strike * bought;
+            _assignmentCost += _open!.Strike * bought;
             _net -= leg.Fees;
-            Close();
+            Close(settled);
             return null;
         }
 
         private string? CallAway(CycleLeg leg)
         {
-            if (Open(contracts: null, OptionRight.Call, out var call) is { } error)
+            if (Settled(leg.Contracts, OptionRight.Call, out var settled) is { } error)
             {
                 return error;
             }
 
-            var sold = call.Contracts * Shares;
+            var sold = settled * Shares;
             _sharesHeld -= sold;
-            _shareProceeds += call.Strike * sold;
+            _shareProceeds += _open!.Strike * sold;
             _net -= leg.Fees;
-            Close();
+            Close(settled);
             return null;
         }
 
@@ -227,19 +234,24 @@ public sealed record CycleSummary(
                 return "The cycle holds no shares to sell.";
             }
 
-            if (_open is not null)
+            if (_open is { Right: OptionRight.Call })
             {
                 return "The shares are sold while a covered call is open; buy it back or let it expire first.";
+            }
+
+            if (_open is not null)
+            {
+                return "The shares are sold while part of the put is open; settle it first.";
             }
 
             _shareProceeds += leg.SalePricePerShare * _sharesHeld;
             _sharesHeld = 0;
             _net -= leg.Fees;
-            Close();
+            _closed = true;
             return null;
         }
 
-        private string? Open(int? contracts, OptionRight? right, out OpenOption open)
+        private string? Open(OptionRight? right, out OpenOption open)
         {
             open = _open!;
             if (_open is null)
@@ -247,23 +259,28 @@ public sealed record CycleSummary(
                 return "The leg needs an open option and none is open.";
             }
 
-            if (right is { } expected && _open.Right != expected)
-            {
-                return "The leg settles the wrong kind of option.";
-            }
-
-            if (contracts is { } count && count != _open.Contracts)
-            {
-                return "The leg's contracts do not match the open option's.";
-            }
-
-            return null;
+            return right is { } expected && _open.Right != expected ? "The leg settles the wrong kind of option." : null;
         }
 
-        private void Close()
+        // The contracts a settling leg settles: the ones it names, or every open contract when it names none.
+        private string? Settled(int? contracts, OptionRight? right, out int settled)
         {
-            _open = null;
-            _closed = _sharesHeld == 0;
+            settled = 0;
+            if (Open(right, out var open) is { } error)
+            {
+                return error;
+            }
+
+            settled = contracts ?? open.Contracts;
+            return settled > open.Contracts ? "The leg settles more contracts than are open." : null;
+        }
+
+        // The settled contracts leave the option; what is left of it stays open on the same terms.
+        private void Close(int settled)
+        {
+            var left = _open!.Contracts - settled;
+            _open = left > 0 ? _open with { Contracts = left } : null;
+            _closed = _sharesHeld == 0 && _open is null;
         }
     }
 }

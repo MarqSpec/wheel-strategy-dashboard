@@ -4,6 +4,7 @@ import type { Cycle, CycleLeg } from "../api/positions.ts";
 
 const rules = {
   id: 1,
+  version: 1,
   name: "Default",
   rules: {
     entry: { minDaysToExpiry: 30, maxDaysToExpiry: 45, minDelta: 0.2, maxDelta: 0.3 },
@@ -11,7 +12,7 @@ const rules = {
   },
 };
 
-const asOf = "2026-12-08T15:15:00+00:00";
+const asOf = "2026-12-08T15:15:00Z";
 
 function leg(id: number, partial: Partial<CycleLeg> & Pick<CycleLeg, "kind" | "filledAt" | "net">): CycleLeg {
   return {
@@ -26,21 +27,22 @@ function leg(id: number, partial: Partial<CycleLeg> & Pick<CycleLeg, "kind" | "f
     replacesLegId: null,
     voidedAt: null,
     voidReason: null,
+    early: false,
     ...partial,
   };
 }
 
 const csp = leg(1, {
   kind: "sellCashSecuredPut",
-  filledAt: "2026-10-20T14:00:00+00:00",
+  filledAt: "2026-10-20T14:00:00Z",
   premiumPerShare: 2.8,
   fees: 0.65,
   net: 279.35,
 });
-const assignment = leg(2, { kind: "assignment", filledAt: "2026-11-20T21:00:00+00:00", net: -11000 });
+const assignment = leg(2, { kind: "assignment", filledAt: "2026-11-20T21:00:00Z", net: -11000 });
 const coveredCall = leg(3, {
   kind: "sellCoveredCall",
-  filledAt: "2026-11-24T15:00:00+00:00",
+  filledAt: "2026-11-24T15:00:00Z",
   right: "call",
   strike: 115,
   expiry: "2027-01-08",
@@ -50,7 +52,7 @@ const coveredCall = leg(3, {
 });
 const calledAway = leg(4, {
   kind: "calledAway",
-  filledAt: "2027-01-08T21:00:00+00:00",
+  filledAt: "2027-01-08T21:00:00Z",
   right: "call",
   strike: 115,
   expiry: "2027-01-08",
@@ -58,7 +60,7 @@ const calledAway = leg(4, {
 });
 const sharesSold = leg(5, {
   kind: "sharesSold",
-  filledAt: "2026-12-21T15:00:00+00:00",
+  filledAt: "2026-12-21T15:00:00Z",
   right: "call",
   strike: 108.4,
   expiry: "2026-12-21",
@@ -121,6 +123,27 @@ export const assigned: Cycle = {
   legs: [csp, assignment],
 };
 
+const putOption = { right: "put", strike: 110, expiry: "2026-11-20", premiumPerShare: 2.8, daysToExpiry: 31 } as const;
+
+/** A put of 3 contracts open. */
+export const threePutsOpen: Cycle = {
+  ...putOpen,
+  netPremium: 839.35,
+  breakeven: 107.2021,
+  openOption: { ...putOption, contracts: 3 },
+  legs: [{ ...csp, contracts: 3, net: 839.35 }],
+};
+
+/** After 1 of the 3 puts is assigned: 100 shares held and a put of 2 contracts still open. */
+export const partlyAssigned: Cycle = {
+  ...threePutsOpen,
+  sharesHeld: 100,
+  costBasis: 101.6065,
+  breakeven: 101.6065,
+  openOption: { ...putOption, contracts: 2 },
+  legs: [{ ...csp, contracts: 3, net: 839.35 }, { ...assignment, replacesLegId: 1 }],
+};
+
 /** After the covered call: the profit-take has been hit. */
 export const callOpen: Cycle = {
   ...assigned,
@@ -175,9 +198,9 @@ export const putWithVoidExpiry: Cycle = {
     csp,
     leg(6, {
       kind: "expire",
-      filledAt: "2026-10-21T21:00:00+00:00",
+      filledAt: "2026-10-21T21:00:00Z",
       net: 0,
-      voidedAt: "2026-10-22T14:00:00+00:00",
+      voidedAt: "2026-10-22T14:00:00Z",
       voidReason: "Entered on the wrong cycle",
     }),
   ],
@@ -189,7 +212,7 @@ export const voidCycle: Cycle = {
   state: "void",
   prices: { underlying: null, optionBuyBack: null, entry: null },
   cutoffs: [],
-  voidedAt: "2026-10-22T14:00:00+00:00",
+  voidedAt: "2026-10-22T14:00:00Z",
   voidReason: "Never traded",
 };
 
@@ -198,7 +221,7 @@ export const voidClosed: Cycle = {
   ...closed,
   state: "void",
   realized: null,
-  voidedAt: "2027-01-11T15:00:00+00:00",
+  voidedAt: "2027-01-11T15:00:00Z",
   voidReason: "Duplicate of another cycle",
 };
 
@@ -209,9 +232,9 @@ export const closedWithVoidLeg: Cycle = {
     csp,
     leg(6, {
       kind: "expire",
-      filledAt: "2026-10-21T21:00:00+00:00",
+      filledAt: "2026-10-21T21:00:00Z",
       net: 0,
-      voidedAt: "2026-10-22T14:00:00+00:00",
+      voidedAt: "2026-10-22T14:00:00Z",
       voidReason: "Entered on the wrong cycle",
     }),
     assignment,

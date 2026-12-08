@@ -6,8 +6,8 @@ from the code. Requirement IDs (`UC-n`, `FR-n`, `NFR-n`) are in [`REQUIREMENTS.m
 [`CONVENTIONS.md`](CONVENTIONS.md).
 
 Today Interface A, the Alpaca adapter, is built and is called only when a key is configured; Interface B holds the
-data model; Interface D serves the metrics, the OpenAPI document and the Scanner, Positions, History and Backtest
-routes. Rule-set writes are the one planned route not built yet.
+data model; Interface D serves the metrics, the OpenAPI document and the Scanner, Positions, History, Backtest and
+rule-set routes.
 
 ## 0. Summary
 
@@ -31,7 +31,7 @@ live API is listed under *Open questions*.
 | Setting | Default | Serves |
 |---|---|---|
 | `Alpaca__DataBaseUrl` | `https://data.alpaca.markets` | The Market Data API: stocks, options, corporate actions |
-| `Alpaca__TradingBaseUrl` | `https://paper-api.alpaca.markets` | Only `GET /v2/assets` and `GET /v2/options/contracts`. Must be the host of the key's account: `https://api.alpaca.markets` for a live key |
+| `Alpaca__TradingBaseUrl` | `https://paper-api.alpaca.markets` | Only `GET /v2/assets`, `GET /v2/options/contracts` and `GET /v2/calendar`. Must be the host of the key's account: `https://api.alpaca.markets` for a live key |
 
 Both must be absolute `https` URLs, or the API refuses to start (`AlpacaOptionsValidator`).
 
@@ -43,13 +43,14 @@ declares any other verb or path (D-8).
 | Method | Path | Purpose | Requirement |
 |---|---|---|---|
 | GET | `/v2/stocks/{symbol}/snapshot?feed=` | Latest quote and trade (`GetLatestStockQuoteAsync`) | FR-3, FR-9 |
-| GET | `/v2/stocks/{symbol}/bars?timeframe=1Day&adjustment=raw&feed=` | Daily bars, unadjusted (`GetDailyBarsAsync`) | FR-7, FR-13 |
+| GET | `/v2/stocks/{symbol}/bars?timeframe=1Day&adjustment=raw&feed=` | Daily bars, unadjusted (`GetDailyBarsAsync`) | FR-7, FR-13.1 |
 | GET | `/v1beta1/options/snapshots/{underlying}?feed=&expiration_date=` | The chain for one expiry: quote, trade, daily bar, greeks, IV (`GetOptionChainAsync`) | FR-3 |
-| GET | `/v1beta1/options/bars?symbols=&timeframe=1Day` | Historical option bars (`GetOptionBarsAsync`) | FR-13 |
-| GET | `/v1/corporate-actions?symbols=&types=cash_dividend,forward_split,reverse_split` | Dividends and splits (`GetCorporateActionsAsync`) | FR-13, FR-14 |
+| GET | `/v1beta1/options/bars?symbols=&timeframe=1Day` | Historical option bars (`GetOptionBarsAsync`) | FR-13.1 |
+| GET | `/v1/corporate-actions?symbols=&types=cash_dividend,forward_split,reverse_split` | Dividends and splits (`GetCorporateActionsAsync`) | FR-13.4, FR-14.3 |
 | GET | `/v2/assets?status=active&asset_class=us_equity&attributes=has_options` | The optionable universe (`GetOptionableAssetsAsync`); Trading API host | FR-1 |
 | GET | `/v2/options/contracts?underlying_symbols=&expiration_date=` | Open interest per contract, merged into the chain; Trading API host | FR-3 |
-| GET | `/v2/options/contracts?underlying_symbols=&status=&expiration_date_gte=&expiration_date_lte=` | The same path: the contracts listed over a range of expiries, read once with `status=active` and once with `status=inactive` so expired ones are included (`GetOptionContractsAsync`); Trading API host | FR-13 |
+| GET | `/v2/options/contracts?underlying_symbols=&status=&expiration_date_gte=&expiration_date_lte=` | The same path: the contracts listed over a range of expiries, read once with `status=active` and once with `status=inactive` so expired ones are included (`GetOptionContractsAsync`); Trading API host | FR-13.1 |
+| GET | `/v2/calendar?start=&end=` | The market's sessions, each day's regular `open` and `close` New York time: a holiday is absent and an early close closes before 16:00 (`GetMarketCalendarAsync`, D-29); Trading API host | FR-4 |
 
 Alpaca has no historical options quote endpoint.
 
@@ -126,55 +127,67 @@ code, not written; none is committed yet.
 
 | Method | Path | Purpose | Permission | Requirement |
 |---|---|---|---|---|
-| POST | `/api/scanner/runs` | Starts a scan with a `ScanFilter` document (`version` 1, `cash`, optional `minSharePrice`, `maxSharePrice`, `ruleSetId` and `entry` overrides); 202 with the stored run, `running`, and `Location` naming it. A field the document breaks is 400 under its name, a second scan while one runs 409 | `scanner:run` | FR-1–FR-6 |
+| POST | `/api/scanner/runs` | Starts a scan with a `ScanFilter` document (`version` 1, `cash`, optional `minSharePrice`, `maxSharePrice`, `ruleSetId` and `entry` overrides); 202 with the stored run, `running`, and `Location` naming it. A field the document breaks is 400 under its name, a second scan while one runs 409. It leaves the scheduled scan's pinned filter alone (D-29) | `scanner:run` | FR-1–FR-6, FR-21, FR-22 |
 | GET | `/api/scanner/runs/latest` | The newest scan that has ended: its filter and entry rules, `tickersRead` of `universeSize`, `status` with `stopReason`, `startTicker` (where it began when it resumed a scan cut short), `freshness` and `quotedAt` (the least live data read, share quotes and option chains alike, at the oldest time read at it, across the scans merged; the tab's badge), and each ticker listed with its best put, every input, 90 closes and liquidity by day, merged with the scans it resumed from (each ticker from the newest scan that read it; `slices` lists them); 404 before the first ends | `scanner:read` | FR-3, FR-4, FR-7, FR-17 |
 | GET | `/api/scanner/runs/{runId}` | One scan, running or not; 404 when none has that id | `scanner:read` | FR-4 |
-| GET | `/api/scanner/schedule` | Whether the scheduled scan is on, its interval, the next slot in market hours and whether a scan is running | `scanner:read` | FR-4 |
+| GET | `/api/scanner/schedule` | The scheduled scan: `enabled`, `paused`, `intervalMinutes`, the `filter` it repeats as pinned with `filterPinnedAt` (both null until one is pinned), `nextRunAt`, the next slot in the market's sessions from the provider's calendar, so never on a holiday or after an early close (null when it is off or paused, no filter is pinned, or the calendar cannot be read), and whether a scan is `running` | `scanner:read` | FR-4 |
+| PUT | `/api/scanner/schedule/filter` | Pins a `ScanFilter` document, refused as `POST /api/scanner/runs` refuses one, as the filter every scheduled scan repeats until another is pinned; a scan on demand never changes it. Kept across restarts; starts no scan | `scanner:run` | FR-4 |
+| POST | `/api/scanner/schedule/pause` | Pauses the scheduled scan until it is resumed; a scan on demand runs either way. Kept across restarts | `scanner:run` | FR-4 |
+| POST | `/api/scanner/schedule/resume` | Resumes it from the next slot. Kept across restarts | `scanner:run` | FR-4 |
 | GET | `/api/scanner/filter-schema` | The `ScanFilter` document's JSON Schema. The API refuses what it refuses: its checks are written by hand, and a unit test holds every field, type and bound to this schema | `scanner:read` | FR-6 |
-| GET | `/api/positions/cycles` | Wheel cycles, newest first, each with its legs, net premium, cost basis, breakeven and, while open, the four cutoffs against the latest prices; `state` `open` or `closed`, `limit` 50 by default and 200 at most, `cursor` for the next page | `positions:read` | FR-8, FR-9 |
+| GET | `/api/positions/cycles` | Wheel cycles, newest first, each with its legs, net premium, cost basis, breakeven and, while open, the four cutoffs against the latest prices; a leg filled as an assignment or called away before its option's expiry is marked early; `state` `open` or `closed`, `limit` 50 by default and 200 at most, `cursor` for the next page | `positions:read` | FR-8, FR-8.6, FR-9, FR-23 |
 | GET | `/api/positions/cycles/{cycleId}` | One cycle, as the list shows it | `positions:read` | FR-9 |
-| POST | `/api/positions/cycles` | Opens a cycle with the cash-secured put that starts it, a trade already made at the broker | `positions:write` | FR-8, D-3 |
-| POST | `/api/positions/cycles/{cycleId}/legs` | Records a leg; a leg the cycle cannot take is a 400 with its field named. A shares-sold leg sells every share held at its sale price and closes the cycle | `positions:write` | FR-8 |
-| PUT | `/api/positions/cycles/{cycleId}/legs/{legId}` | Corrects a recorded leg; the whole cycle must still be legal, and the leg's earlier terms are kept | `positions:write` | FR-8 |
-| POST | `/api/positions/cycles/{cycleId}/legs/{legId}/void` | Marks a mistaken leg void; it stays listed and leaves the cycle's numbers | `positions:write` | FR-8 |
-| POST | `/api/positions/cycles/{cycleId}/legs/{legId}/restore` | Counts a void leg again | `positions:write` | FR-8 |
-| GET | `/api/positions/cycles/{cycleId}/legs/{legId}/revisions` | A leg's earlier versions | `positions:read` | FR-8 |
-| POST | `/api/positions/cycles/{cycleId}/void` | Marks a mistaken cycle void; it keeps its legs and is listed as void | `positions:write` | FR-8 |
-| POST | `/api/positions/cycles/{cycleId}/restore` | Counts a void cycle again | `positions:write` | FR-8 |
-| GET | `/api/positions/cycles/{cycleId}/revisions` | A cycle's voids and restores | `positions:read` | FR-8 |
+| POST | `/api/positions/cycles` | Opens a cycle with the cash-secured put that starts it, a trade already made at the broker, under the rule set named (its newest version, which the cycle keeps) or the default one | `positions:write` | FR-8.2, D-3 |
+| POST | `/api/positions/cycles/{cycleId}/legs` | Records a leg; a leg the cycle cannot take is a 400 with its field named. A buy to close, expiry, assignment or called away may settle part of the open option, naming its contracts (an expiry, assignment or called away that names none settles all of them), and the rest stays open. A shares-sold leg sells every share held at its sale price and closes the cycle | `positions:write` | FR-8.1, FR-8.2, FR-8.5 |
+| PUT | `/api/positions/cycles/{cycleId}/legs/{legId}` | Corrects a recorded leg; the whole cycle must still be legal, and the leg's earlier terms are kept | `positions:write` | FR-8.2, FR-8.4 |
+| POST | `/api/positions/cycles/{cycleId}/legs/{legId}/void` | Marks a mistaken leg void; it stays listed and leaves the cycle's numbers | `positions:write` | FR-8.3 |
+| POST | `/api/positions/cycles/{cycleId}/legs/{legId}/restore` | Counts a void leg again | `positions:write` | FR-8.3 |
+| GET | `/api/positions/cycles/{cycleId}/legs/{legId}/revisions` | A leg's earlier versions | `positions:read` | FR-8.4, FR-23 |
+| POST | `/api/positions/cycles/{cycleId}/void` | Marks a mistaken cycle void; it keeps its legs and is listed as void | `positions:write` | FR-8.3 |
+| POST | `/api/positions/cycles/{cycleId}/restore` | Counts a void cycle again | `positions:write` | FR-8.3 |
+| GET | `/api/positions/cycles/{cycleId}/revisions` | A cycle's voids and restores | `positions:read` | FR-8.4, FR-23 |
 | PUT | `/api/positions/cycles/{cycleId}/scan-candidate` | Links the cycle to the scan candidate it came from, or unlinks it | `positions:write` | FR-10 |
-| GET | `/api/history/` | The accuracy measures, overall or for one `ticker`, over New York dates `from` and `to` (inclusive, optional): projected against realized return for closed linked cycles, with the premium, collateral and DTE the projection came from, the assignment rate by delta bucket at entry, every scanned put followed to expiry (as its first scan of all showed it; the dates keep the puts first scanned in them), and each cutoff's hit rate with the median price change after, over the puts that cutoff could be measured on; each with `sampleSize` and `thin` (under 20) | `history:read` | FR-10, FR-12, FR-20 |
-| POST | `/api/backtest/runs` | Starts a backtest over 1 to 10 `tickers`, dates `from` to `to` (at most 1,096 days, no later than today) and `startingCash`, with optional `ruleSetId`, `spreadFraction` (0.25) and `commissionPerContract` (0) (D-12); 202 with the stored run, `running`, and its progress. A field it breaks is 400 under its name, a second backtest while one runs 409 | `backtest:run` | FR-13, FR-14 |
+| GET | `/api/history/` | The accuracy measures, overall or for one `ticker`, over New York dates `from` and `to` (inclusive, optional): projected against realized return for closed linked cycles, with the premium, collateral and DTE the projection came from and whether the cycle had an early assignment, the assignment rate by delta bucket at entry, every scanned put followed to expiry (as its first scan of all showed it; the dates keep the puts first scanned in them), and each cutoff's hit rate with the median price change after, over the puts that cutoff could be measured on; each with `sampleSize` and `thin` (under 20) | `history:read` | FR-10, FR-12, FR-20 |
+| POST | `/api/backtest/runs` | Starts a backtest over 1 to 10 `tickers`, dates `from` to `to` (at most 1,096 days, no later than today) and `startingCash`, with optional `ruleSetId`, `spreadFraction` (0.25) and `commissionPerContract` (0) (D-12); 202 with the stored run, `running`, and its progress. A field it breaks is 400 under its name, a second backtest while one runs 409 | `backtest:run` | FR-13, FR-14, FR-21, FR-22 |
 | GET | `/api/backtest/runs` | The stored backtests, newest first (`limit` 1 to 100, 20 by default), each with its inputs, status and, once complete, its statistics with their sample sizes | `backtest:read` | FR-14, FR-15 |
 | GET | `/api/backtest/runs/{runId}` | One backtest: everything it was run on and every assumption, its progress while it runs, and once complete its statistics, cycles with their legs and equity curve; 404 when none has that id | `backtest:read` | FR-14, FR-15, FR-20 |
-| POST | `/api/backtest/runs/{runId}/cancel` | Stops the running backtest; it is stored as cancelled, with no partial result. 404 when none has that id, 409 when it is not running | `backtest:run` | FR-15 |
-| GET | `/api/rules` | The saved rule sets with their entry rules and four cutoffs | `positions:read` | FR-11 |
-| GET | `/metrics` | Prometheus metrics, bounded labels only ([`OBSERVABILITY.md`](OBSERVABILITY.md)) | None: answers without a key (T-7) | NFR-7 |
+| POST | `/api/backtest/runs/{runId}/cancel` | Stops the running backtest; it is stored as cancelled, with no partial result. 404 when none has that id, 409 when it is not running, and 409 once it has started to store how it ended, its result or a failure, whose detail begins `Conflict: that backtest is already finishing`: the run then ends as that save stores it, complete or failed; a cancel answered 202 always ends cancelled | `backtest:run` | FR-15 |
+| GET | `/api/rules` | Each rule set's newest version, by name: its version's `id` (what a scan, cycle or backtest names), `setId`, `version`, `name`, entry rules and four cutoffs, `createdAt` and `archivedAt`; archived ones only with `archived=true` | `positions:read` | FR-11, FR-26 |
+| GET | `/api/rules/{ruleSetId}/versions` | Every version of a rule set, oldest first; 404 when none has that id | `positions:read` | FR-26 |
+| POST | `/api/rules` | Saves a new rule set at version 1, with its name and every rule; 201 | `rules:write` | FR-26 |
+| POST | `/api/rules/{ruleSetId}/versions` | Renames or changes a rule set by saving its next version; the version named, which must be the newest, is kept as it was, with everything that used it, and an open cycle stays on it (D-30). 200 with nothing saved when nothing changed | `rules:write` | FR-26 |
+| POST | `/api/rules/{ruleSetId}/archive` | Archives a rule set: nothing new can pick it, what uses it keeps working. There is no delete route | `rules:write` | FR-26 |
+| GET | `/metrics` | Prometheus metrics, bounded labels only; Prometheus presents its key from a file ([`OBSERVABILITY.md`](OBSERVABILITY.md)) | `metrics:read` (D-24) | NFR-7 |
 | GET | `/openapi/v1.json` | The OpenAPI document, served in Development only | A key, but no permission | — |
 
 Positions errors are RFC 9457 problems: a refused leg or field is 400 with `errors` keyed by the request's field
 (`kind` for an illegal transition), and a cycle or leg that does not exist is 404. A body that cannot be read is a
 400 too, naming the field of the wrong type, or `body` when the JSON does not parse; a body not sent as JSON is a
-415 problem. A price the provider cannot give is null, never an error. Scanner errors are RFC 9457 problems too: a
+415 problem. A JSON body is UTF-8, and one leading byte-order mark is ignored on every route; a second one is 400
+under `body`, as is a UTF-16 body to the scanner or backtest routes (D-25). A price the provider cannot give is null, never an error. Scanner errors are RFC 9457 problems too: a
 document the schema refuses is 400 keyed by its field (`cash`, `entry.minDelta`), contradicting entry rules 400 under
 `entry`, an unknown rule set 400 under `ruleSetId`, and a second scan while one runs 409. A scan the provider stops short is stored as `partial` with its
 `stopReason`, not an error. History errors are RFC 9457 problems too: a `ticker` that is not a ticker is 400 under
 `ticker`, a `to` before `from` 400 under `to`. Backtest errors are RFC 9457 problems
 too: a field the request breaks is 400 under its name, a body that is not such JSON, or is over 16 KiB, 400 under
-`body`, a second backtest while one runs 409, as is a cancel of one that is not running, and an unknown run 404.
-Rule-set writes are not built yet. No route places, changes or cancels an order (D-8, FR-18).
+`body`, a second backtest while one runs 409, as is a cancel of one that is not running or has started to store how it ended, and an unknown run 404.
+Rule-set errors are RFC 9457 problems too: a field the body breaks
+is 400 under its path (`name`, `rules.entry.minDelta`) with the bound it broke, a rule left out 400 under its path,
+a name another rule set holds, or "Default" in any case for any other rule set, 400 under `name`, an unknown rule set 404, and an edit or archive of a version that is
+no longer the newest, an edit of an archived rule set or archiving the Default rule set 409. A scan, cycle or
+backtest started with an archived rule set is 400 under `ruleSetId`. No route places, changes or cancels an order (D-8, FR-18).
 
-**Authentication** (D-15, NFR-1). Every request presents an API key in the `X-Api-Key` header, once. Each route
+**Authentication** (D-15, D-18, NFR-1). When a key is configured, every request presents it in the `X-Api-Key` header, once. Each route
 requires one permission; a key holds exactly the permissions it lists, and none includes another. The key is held
-in memory only as its SHA-256 hash, and the API does not start without a usable key.
+in memory only as its SHA-256 hash. With no key configured the API serves without one, in every environment.
 
 | Permission | Allows |
 |---|---|
 | `scanner:read` | Read scan runs, their candidates and the rule sets a scan used (UC-1) |
 | `scanner:run` | Start a scan, and pause or resume the scan job (UC-1) |
-| `positions:read` | Read legs and cycles with their levels (UC-2) |
+| `positions:read` | Read legs and cycles with their levels, and the saved rule sets (UC-2) |
 | `positions:write` | Record, edit and close legs and cycles (UC-2) |
-| `rules:write` | Create and change rule sets (UC-2, UC-3, UC-4) |
+| `rules:write` | Create, edit and archive rule sets; an edit saves a new version (UC-2, UC-3, UC-4; FR-26) |
 | `history:read` | Read the accuracy measures (UC-3) |
 | `backtest:read` | Read past backtest runs and their results (UC-4) |
 | `backtest:run` | Start and cancel a backtest, and load its data (UC-4) |
@@ -192,7 +205,7 @@ The refusals are RFC 9457 problem responses with fixed text that names no key:
 | A valid key without the route's permission | 403 | `Forbidden: this API key does not hold the permission this route requires.` |
 
 An unknown route is 401 to a caller without a key, so a caller without a key learns nothing about which routes
-exist. `GET /metrics` alone answers without a key.
+exist. `GET /metrics` follows the same rule: it needs a key holding `metrics:read` (D-24, T-7).
 
 **Cross-origin calls** (D-16). The dashboard calls the API from the browser, on another origin. The API answers CORS
 only for the origins in `Cors__AllowedOrigins__<n>` (none by default): `GET`, `POST` and `PUT`, the request headers
@@ -223,5 +236,5 @@ None. The dashboard polls; real-time streaming quotes are out of scope.
 
 Questions 1 to 4 are answered by the Alpaca contract suite's first run with a key. Already settled: the universe
 and the option contracts come from two read-only `GET`s on the Trading API host (A.2), the key is a paper-account
-key (A.4), the API key travels in `X-Api-Key` with `/metrics` open (D.1), and the dashboard calls the API
+key (A.4), the API key travels in `X-Api-Key`, on `/metrics` too (D.1, D-24), and the dashboard calls the API
 directly with CORS for its own origin (D.1, D-16).

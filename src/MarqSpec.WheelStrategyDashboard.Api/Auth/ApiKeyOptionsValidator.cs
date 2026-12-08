@@ -5,8 +5,10 @@ using Microsoft.Extensions.Options;
 namespace MarqSpec.WheelStrategyDashboard.Api.Auth;
 
 /// <summary>
-/// Refuses API-key configuration the API cannot run on safely: no key, a blank, short or padded key, a missing or
+/// Refuses API-key configuration the API cannot run on safely: a blank, short or padded key, a missing or
 /// repeated name, a key shared by two entries, an unknown group or permission, or a key that holds nothing.
+/// No configured key is allowed, in every environment (D-18): the API then serves without one. An empty compose
+/// slot is not a key.
 /// Failure messages name the entry by its name or index and never echo a configured value, since startup prints
 /// them (NFR-2).
 /// </summary>
@@ -19,19 +21,18 @@ public sealed class ApiKeyOptionsValidator : IValidateOptions<ApiKeyOptions>
     public ValidateOptionsResult Validate(string? name, ApiKeyOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (options.Keys.Count == 0)
+        var configured = options.ConfiguredKeys().ToList();
+        if (configured.Count == 0)
         {
-            return ValidateOptionsResult.Fail(
-                "ApiKeys: no API key is configured; set ApiKeys__Keys__0__Name, ApiKeys__Keys__0__Key and "
-                + "ApiKeys__Keys__0__Group or ApiKeys__Keys__0__Permissions__0 (README.md, DEPLOYMENT.md §3).");
+            return ValidateOptionsResult.Success;
         }
 
         var failures = new List<string>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (var i = 0; i < options.Keys.Count; i++)
+        for (var i = 0; i < configured.Count; i++)
         {
-            var entry = options.Keys[i];
+            var entry = configured[i];
             var label = string.IsNullOrWhiteSpace(entry.Name) ? $"ApiKeys:Keys:{i}" : $"ApiKeys key '{entry.Name}'";
 
             if (string.IsNullOrWhiteSpace(entry.Name))

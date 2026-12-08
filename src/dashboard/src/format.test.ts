@@ -18,13 +18,13 @@ describe("easternToIso", () => {
 
 describe("isoToEastern", () => {
   it("should give the Eastern wall-clock time when the instant is in UTC", () => {
-    expect(isoToEastern("2026-12-08T15:12:00+00:00")).toBe("2026-12-08T10:12");
+    expect(isoToEastern("2026-12-08T15:12:00Z")).toBe("2026-12-08T10:12");
   });
 });
 
 describe("marketDate", () => {
   it("should give the Eastern date when the UTC instant is already the next day", () => {
-    expect(marketDate("2026-11-21T02:00:00+00:00")).toBe("2026-11-20");
+    expect(marketDate("2026-11-21T02:00:00Z")).toBe("2026-11-20");
   });
 });
 

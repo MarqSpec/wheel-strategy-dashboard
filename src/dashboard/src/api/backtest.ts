@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { request } from "./client.ts";
+import { ApiError, request, type Call } from "./client.ts";
 
 // The Backtest routes (INTERFACES.md): start a run, follow it, cancel it and read the stored runs, parsed
 // at the boundary. A run simulates every trade; no call here places, changes or cancels an order (D-8).
@@ -114,16 +114,27 @@ export function startBacktest(body: BacktestRequest): Promise<BacktestRunView> {
 }
 
 /** One run, with its progress while it runs. */
-export function getBacktest(runId: number, signal?: AbortSignal): Promise<BacktestRunView> {
-  return request("GET", `/api/backtest/runs/${runId}`, BacktestRunView, undefined, signal);
+export function getBacktest(runId: number, call?: Call): Promise<BacktestRunView> {
+  return request("GET", `/api/backtest/runs/${runId}`, BacktestRunView, undefined, call);
 }
 
 /** The stored runs, newest first. */
-export function listBacktests(signal?: AbortSignal): Promise<BacktestRunSummary[]> {
-  return request("GET", `/api/backtest/runs?limit=${RUN_LIST_LIMIT}`, z.array(BacktestRunSummary), undefined, signal);
+export function listBacktests(call?: Call): Promise<BacktestRunSummary[]> {
+  return request("GET", `/api/backtest/runs?limit=${RUN_LIST_LIMIT}`, z.array(BacktestRunSummary), undefined, call);
 }
 
 /** Asks the running backtest to stop; the answer is the run as it stands. */
 export function cancelBacktest(runId: number): Promise<BacktestRunView> {
   return request("POST", `/api/backtest/runs/${runId}/cancel`, BacktestRunView);
+}
+
+/**
+ * How the detail of a cancel's 409 begins once the run has started to store how it ended (INTERFACES.md,
+ * a separate change): the run was not stopped and ends as that save stores it, complete or failed.
+ */
+export const CANCEL_FINISHING_CONFLICT = "Conflict: that backtest is already finishing";
+
+/** Whether a refused cancel was refused because the run had started to store how it ended, complete or failed, so it ends as stored. */
+export function isFinishingConflict(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.category === "Conflict" && error.message.startsWith(CANCEL_FINISHING_CONFLICT);
 }

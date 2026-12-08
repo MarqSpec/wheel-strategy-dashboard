@@ -498,4 +498,64 @@ public class AlpacaMarketDataProviderTests
             (new DateOnly(2026, 3, 2), 1m, 2m), (new DateOnly(2026, 6, 1), 10m, 1m));
         actions.Dividends.Should().OnlyContain(d => d.Provenance == new Provenance("alpaca", Freshness.Delayed, Now));
     }
+
+    // --- the calendar (FR-4, D-29) ---
+
+    [Fact]
+    public async Task GetMarketCalendarAsync_ShouldMapEachSessionsOpenAndClose_WhenAlpacaListsAnEarlyClose()
+    {
+        A.CallTo(() => _reference.GetCalendarAsync(A<string>._, A<string>._, A<CancellationToken>._))
+            .Returns([
+                new AlpacaCalendarDay(new DateOnly(2026, 11, 27), "09:30", "13:00"),
+                new AlpacaCalendarDay(new DateOnly(2026, 11, 25), "09:30", "16:00"),
+            ]);
+
+        var sessions = await CreateProvider().GetMarketCalendarAsync(new DateOnly(2026, 11, 25), new DateOnly(2026, 11, 27),
+            CancellationToken.None);
+
+        sessions.Should().Equal(
+            new MarketSession(new DateOnly(2026, 11, 25), new TimeOnly(9, 30), new TimeOnly(16, 0), new Provenance("alpaca", Freshness.Live, Now)),
+            new MarketSession(new DateOnly(2026, 11, 27), new TimeOnly(9, 30), new TimeOnly(13, 0), new Provenance("alpaca", Freshness.Live, Now)));
+        A.CallTo(() => _reference.GetCalendarAsync("2026-11-25", "2026-11-27", A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task GetMarketCalendarAsync_ShouldLeaveOutDaysOutsideTheRange_WhenAlpacaListsThem()
+    {
+        A.CallTo(() => _reference.GetCalendarAsync(A<string>._, A<string>._, A<CancellationToken>._))
+            .Returns([
+                new AlpacaCalendarDay(new DateOnly(2026, 11, 24), "09:30", "16:00"),
+                new AlpacaCalendarDay(new DateOnly(2026, 11, 25), "09:30", "16:00"),
+            ]);
+
+        var sessions = await CreateProvider().GetMarketCalendarAsync(new DateOnly(2026, 11, 25), new DateOnly(2026, 11, 25),
+            CancellationToken.None);
+
+        sessions.Select(s => s.Date).Should().Equal(new DateOnly(2026, 11, 25));
+    }
+
+    [Theory]
+    [InlineData("9.30", "16:00")]
+    [InlineData("09:30", "")]
+    [InlineData("16:00", "09:30")]
+    public async Task GetMarketCalendarAsync_ShouldStopWithAnInvalidResponse_WhenASessionsTimesDoNotRead(string open, string close)
+    {
+        A.CallTo(() => _reference.GetCalendarAsync(A<string>._, A<string>._, A<CancellationToken>._))
+            .Returns([new AlpacaCalendarDay(new DateOnly(2026, 11, 25), open, close)]);
+
+        var act = () => CreateProvider().GetMarketCalendarAsync(new DateOnly(2026, 11, 25), new DateOnly(2026, 11, 25),
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<MarketDataException>()).Which.Kind.Should().Be(MarketDataErrorKind.InvalidResponse);
+    }
+
+    [Fact]
+    public async Task GetMarketCalendarAsync_ShouldThrowArgumentException_WhenTheRangeIsReversed()
+    {
+        var act = () => CreateProvider().GetMarketCalendarAsync(new DateOnly(2026, 11, 25), new DateOnly(2026, 11, 24),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        A.CallTo(() => _reference.GetCalendarAsync(A<string>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
 }

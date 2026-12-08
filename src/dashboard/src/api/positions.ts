@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { request } from "./client.ts";
+import { request, type Call } from "./client.ts";
 
 // The Positions routes (INTERFACES.md D.1): the shapes the API answers, parsed at the boundary.
 
@@ -38,7 +38,7 @@ export const Cycle = z.object({
   state: z.enum(["open", "closed", "void"]),
   openedAt: z.string(),
   closedAt: z.string().nullable(),
-  ruleSet: z.object({ id: z.number(), name: z.string(), rules: z.object({ cutoffs: Cutoffs }) }),
+  ruleSet: z.object({ id: z.number(), version: z.number(), name: z.string(), rules: z.object({ cutoffs: Cutoffs }) }),
   scanCandidate: z.object({ id: z.number(), quotedAt: z.string(), underlyingPrice: z.number() }).nullable(),
   netPremium: z.number(),
   sharesHeld: z.number(),
@@ -86,6 +86,8 @@ export const Cycle = z.object({
       replacesLegId: z.number().nullable(),
       voidedAt: z.string().nullable(),
       voidReason: z.string().nullable(),
+      // An assignment or called away filled before its option's expiry.
+      early: z.boolean(),
     }),
   ),
   realized: z
@@ -127,18 +129,25 @@ export interface LegRequest {
 export function listCycles(
   state: CycleState,
   cursor?: number,
-  signal?: AbortSignal,
+  call?: Call,
 ): Promise<CyclePage> {
   const query = new URLSearchParams({ state, limit: "50" });
   if (cursor !== undefined) {
     query.set("cursor", String(cursor));
   }
-  return request("GET", `/api/positions/cycles?${query}`, CyclePage, undefined, signal);
+  return request("GET", `/api/positions/cycles?${query}`, CyclePage, undefined, call);
 }
 
-/** Opens a cycle with the cash-secured put that starts it. */
-export function openCycle(underlying: string, leg: LegRequest): Promise<Cycle> {
-  return request("POST", "/api/positions/cycles", Cycle, { underlying, leg });
+/**
+ * Opens a cycle with the cash-secured put that starts it, under the saved rule set named, or the default one when none
+ * is. The cycle keeps that rule set's newest version until it closes, whatever later edits save (D-30).
+ */
+export function openCycle(underlying: string, leg: LegRequest, ruleSetId?: number): Promise<Cycle> {
+  return request("POST", "/api/positions/cycles", Cycle, {
+    underlying,
+    ...(ruleSetId === undefined ? {} : { ruleSetId }),
+    leg,
+  });
 }
 
 /** Records a leg on an open cycle. */
@@ -154,7 +163,7 @@ export function editLeg(cycleId: number, legId: number, leg: LegRequest): Promis
 /** The longest reason the API keeps for a void (INTERFACES.md D.1). */
 export const MAX_VOID_REASON = 200;
 
-/** Marks a mistaken leg void: it stays listed but leaves the cycle's numbers. Nothing is deleted (FR-8). */
+/** Marks a mistaken leg void: it stays listed but leaves the cycle's numbers. Nothing is deleted (FR-8.3). */
 export function voidLeg(cycleId: number, legId: number, reason?: string): Promise<Cycle> {
   return request("POST", `/api/positions/cycles/${cycleId}/legs/${legId}/void`, Cycle, { reason });
 }

@@ -98,8 +98,11 @@ export function CutoffTable({ cycle }: { cycle: Cycle }) {
                   "off"
                 ) : cutoff.hit === true ? (
                   <strong>
-                    Hit: {name}
-                    {at !== null ? `, as of ${marketDateTime(at)}` : ""}
+                    <span className="badge badge--solid">HIT</span>{" "}
+                    <span>
+                      Hit: {name}
+                      {at !== null ? `, as of ${marketDateTime(at)}` : ""}
+                    </span>
                   </strong>
                 ) : cutoff.hit === false ? (
                   "not hit"

@@ -52,7 +52,7 @@ public sealed class BacktestDataLoaderTests(MigratedDatabaseFixture database)
         data.Freshness.Should().Be(DataFreshness.Simulated);
         data.Assumptions.Should().Contain(a => a.StartsWith("No historical option quotes", StringComparison.Ordinal));
 
-        var bars = await OptionBarsAsync("ACME");
+        var bars = (await OptionBarsAsync("ACME")).Where(b => !b.NoTrade).ToList();
         bars.Should().HaveCount(data.Tickers[0].OptionBars).And.NotBeEmpty();
         bars.Should().OnlyContain(b => b.Date >= From && b.Date <= To && b.Expiry >= b.Date && b.Expiry <= To.AddDays(30)
             && b.Close > 0m && b.UnderlyingClose > 0m);
@@ -126,7 +126,7 @@ public sealed class BacktestDataLoaderTests(MigratedDatabaseFixture database)
 
         var data = await LoadAsync(market, "TYRL");
 
-        var bars = await OptionBarsAsync("TYRL");
+        var bars = (await OptionBarsAsync("TYRL")).Where(b => !b.NoTrade).ToList();
         bars.Where(b => b.TradeCount == 0 || b.Close > 10_000m).Should().NotBeEmpty()
             .And.OnlyContain(b => b.ImpliedVolatility == null && b.Delta == null, "unknown, never zero or the last value");
         data.Tickers.Single().UnknownBars.Should().BeGreaterThanOrEqualTo(bars.Count(b => b.TradeCount == 0 || b.Close > 10_000m));
@@ -151,6 +151,14 @@ public sealed class BacktestDataLoaderTests(MigratedDatabaseFixture database)
         var data = await LoadAsync(retry, "UMBR");
         retry.Calls.Should().NotBeEmpty();
         data.Tickers.Single().OptionBars.Should().BePositive();
+    }
+
+    [Fact]
+    public async Task LoadAsync_ShouldThrowArgumentException_WhenTheFeedIsLongerThanItsColumn()
+    {
+        var act = () => LoadAsync(Market(), "WAYN", settings: Settings with { Feed = new string('x', 33) });
+
+        await act.Should().ThrowAsync<ArgumentException>();
     }
 
     [Fact]

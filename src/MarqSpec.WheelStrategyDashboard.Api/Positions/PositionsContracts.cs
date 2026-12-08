@@ -15,7 +15,10 @@ namespace MarqSpec.WheelStrategyDashboard.Api.Positions;
 /// </param>
 /// <param name="FilledAt">When the trade filled, ISO 8601 with an offset.</param>
 /// <param name="Fees">Fees and commissions for the leg, in dollars; 0 when omitted. An expiry has none.</param>
-/// <param name="Contracts">Contracts sold, bought back or rolled; not used by expiry, assignment, called away or shares sold.</param>
+/// <param name="Contracts">
+/// Contracts sold, bought back or rolled; for an expiry, assignment or called away, the contracts settled, every open
+/// contract when omitted, and the rest stay open; not used by shares sold.
+/// </param>
 /// <param name="Strike">The strike sold (the new strike for a roll).</param>
 /// <param name="Expiry">The expiry sold (the new expiry for a roll), <c>yyyy-MM-dd</c>.</param>
 /// <param name="PremiumPerShare">The premium received for the option sold.</param>
@@ -36,7 +39,7 @@ public sealed record LegRequest(
 
 /// <summary>A new cycle and its first leg, a cash-secured put.</summary>
 /// <param name="Underlying">The ticker, such as <c>SPY</c>.</param>
-/// <param name="RuleSetId">The saved rule set whose cutoffs apply; omit for the default rule set.</param>
+/// <param name="RuleSetId">A version of the saved rule set whose cutoffs apply; the cycle takes its set's newest version (D-30). Omit for the default rule set.</param>
 /// <param name="ScanCandidateId">The scan candidate the put was chosen from (FR-10); optional.</param>
 /// <param name="Leg">The cash-secured put.</param>
 public sealed record OpenCycleRequestBody(string? Underlying, long? RuleSetId, long? ScanCandidateId, LegRequest? Leg);
@@ -57,7 +60,6 @@ public sealed record VoidRequest(string? Reason);
 [JsonSerializable(typeof(IReadOnlyList<CycleRevisionView>))]
 [JsonSerializable(typeof(CycleView))]
 [JsonSerializable(typeof(CyclePage))]
-[JsonSerializable(typeof(IReadOnlyList<RuleSetView>))]
 [JsonSerializable(typeof(HttpValidationProblemDetails))]
 [JsonSerializable(typeof(ProblemDetails))]
 internal sealed partial class PositionsJsonContext : JsonSerializerContext;

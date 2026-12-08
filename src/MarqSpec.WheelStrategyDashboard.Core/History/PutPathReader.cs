@@ -1,3 +1,4 @@
+using MarqSpec.WheelStrategyDashboard.Core.Backtest;
 using MarqSpec.WheelStrategyDashboard.Core.Data;
 using MarqSpec.WheelStrategyDashboard.Core.Positions;
 using MarqSpec.WheelStrategyDashboard.Providers;
@@ -16,7 +17,8 @@ namespace MarqSpec.WheelStrategyDashboard.Core.History;
 /// <see cref="MaxReads"/> reads in all. It reads the market and nothing else (D-8).
 /// </summary>
 public sealed partial class PutPathReader(
-    WheelDbContext db, IMarketDataProvider market, TimeProvider clock, ILogger<PutPathReader> logger)
+    WheelDbContext db, IMarketDataProvider market, TimeProvider clock, ILogger<PutPathReader> logger,
+    BacktestDataLoader? cache = null, BacktestDataSettings? cacheSettings = null)
 {
     /// <summary>Calendar days past expiry the path covers, so a cutoff fired near expiry has its following days (about 10 trading days).</summary>
     public const int SettleDays = 16;
@@ -104,18 +106,22 @@ public sealed partial class PutPathReader(
 
     private async Task<(IReadOnlyList<PathDay> Days, DataFreshness Freshness)> ReadAsync(
         string underlying, decimal strike, DateOnly expiry, DateOnly first, DateOnly last,
-        Dictionary<string, IReadOnlyList<DailyBar>> cache, CancellationToken cancellationToken)
+        Dictionary<string, IReadOnlyList<DailyBar>> stockByRange, CancellationToken cancellationToken)
     {
         var ticker = Ticker.Parse(underlying);
         var key = $"{underlying}|{first:yyyy-MM-dd}|{last:yyyy-MM-dd}";
-        if (!cache.TryGetValue(key, out var stock))
+        var contract = OptionSymbol.Create(ticker, expiry, ProviderRight.Put, strike);
+        if (!stockByRange.TryGetValue(key, out var stock))
         {
-            stock = await market.GetDailyBarsAsync(ticker, first, last, cancellationToken).ConfigureAwait(false);
-            cache[key] = stock;
+            stock = cache is not null && cacheSettings is not null
+                ? await cache.ReadDailyBarsAsync(ticker, first, last, cacheSettings.Feed, cancellationToken).ConfigureAwait(false)
+                : await market.GetDailyBarsAsync(ticker, first, last, cancellationToken).ConfigureAwait(false);
+            stockByRange[key] = stock;
         }
 
-        var contract = OptionSymbol.Create(ticker, expiry, ProviderRight.Put, strike);
-        var option = await market.GetOptionBarsAsync(contract, first, expiry, cancellationToken).ConfigureAwait(false);
+        var option = cache is not null && cacheSettings is not null
+            ? await cache.ReadOptionBarsAsync(contract, first, expiry, cacheSettings.Feed, cancellationToken).ConfigureAwait(false)
+            : await market.GetOptionBarsAsync(contract, first, expiry, cancellationToken).ConfigureAwait(false);
         var optionClose = option.ToDictionary(b => b.Date, b => b.Close);
 
         var days = stock

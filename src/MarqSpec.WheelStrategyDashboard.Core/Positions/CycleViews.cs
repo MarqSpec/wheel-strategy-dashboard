@@ -15,17 +15,51 @@ public static class CycleViews
     /// <summary>The legs that count, in order: every leg the user has not marked void.</summary>
     public static IReadOnlyList<Leg> Counted(IEnumerable<Leg> legs) => Ordered(legs.Where(leg => leg.VoidedAt is null));
 
-    /// <summary>A stored leg as the input it was recorded from.</summary>
-    public static LegInput ToInput(Leg leg)
+    /// <summary>
+    /// Stored legs, in the order they happened, as the inputs they were recorded from. An expiry, assignment or
+    /// called away that settled every contract open before it reads back as settling every open contract, so it
+    /// keeps following the option it settles when an earlier leg changes; one that settled part keeps its own count.
+    /// </summary>
+    public static IReadOnlyList<LegInput> ToInputs(IReadOnlyList<Leg> legs)
     {
-        ArgumentNullException.ThrowIfNull(leg);
+        ArgumentNullException.ThrowIfNull(legs);
+        var inputs = new List<LegInput>(legs.Count);
+        var open = 0;
+        foreach (var leg in legs)
+        {
+            ArgumentNullException.ThrowIfNull(leg, nameof(legs));
+            int? settles = null;
+            switch (leg.Kind)
+            {
+                case LegKind.SellCashSecuredPut or LegKind.SellCoveredCall or LegKind.Roll:
+                    open = leg.Contracts;
+                    break;
+                case LegKind.BuyToClose:
+                    open -= leg.Contracts;
+                    break;
+                case LegKind.Expire or LegKind.Assignment or LegKind.CalledAway:
+                    settles = leg.Contracts < open ? leg.Contracts : null;
+                    open -= Math.Min(leg.Contracts, open);
+                    break;
+                default:
+                    break;
+            }
+
+            inputs.Add(ToInput(leg, settles));
+        }
+
+        return inputs;
+    }
+
+    private static LegInput ToInput(Leg leg, int? settles)
+    {
         var sells = leg.Kind is LegKind.SellCashSecuredPut or LegKind.SellCoveredCall or LegKind.Roll;
         var buysBack = leg.Kind is LegKind.BuyToClose or LegKind.Roll;
         return new LegInput(
             leg.Kind,
             leg.FilledAt,
             leg.Fees,
-            sells || buysBack ? leg.Contracts : null,
+            sells || buysBack ? leg.Contracts : settles,
             sells ? leg.Strike : null,
             sells ? leg.Expiry : null,
             sells ? leg.PremiumPerShare : null,
@@ -44,7 +78,7 @@ public static class CycleViews
         var ruleSet = cycle.SavedRuleSet ?? throw new ArgumentException("The cycle's rule set is not loaded.", nameof(cycle));
 
         var legs = Counted(cycle.Legs);
-        var sequence = LegSequence.Resolve([.. legs.Select(ToInput)], focus: legs.Count - 1);
+        var sequence = LegSequence.Resolve(ToInputs(legs), focus: legs.Count - 1);
         var summary = sequence.Summary;
         var isVoid = cycle.VoidedAt is not null;
         var open = isVoid ? null : summary.OpenOption;
@@ -63,7 +97,7 @@ public static class CycleViews
             state,
             cycle.OpenedAt,
             cycle.ClosedAt,
-            new RuleSetView(ruleSet.Id, ruleSet.Name, ruleSet.Rules),
+            RuleSetView.Of(ruleSet),
             link,
             summary.NetPremium,
             summary.SharesHeld,
@@ -80,6 +114,13 @@ public static class CycleViews
             cycle.VoidedAt,
             cycle.VoidReason);
     }
+
+    /// <summary>
+    /// Whether a leg is an early assignment: an assignment or called away filled, New York time, before the expiry
+    /// of the option it settled. It is accepted like any other (FR-8.6) and only marked.
+    /// </summary>
+    public static bool IsEarly(LegKind kind, DateTimeOffset filledAt, DateOnly expiry) =>
+        kind is LegKind.Assignment or LegKind.CalledAway && MarketDate.Of(filledAt) < expiry;
 
     /// <summary>A revision as the API shows it.</summary>
     public static LegRevisionView ToView(LegRevision revision)
@@ -106,7 +147,7 @@ public static class CycleViews
         };
         return new LegView(
             leg.Id, leg.Kind, leg.FilledAt, leg.Right, leg.Strike, leg.Expiry, leg.Contracts, leg.PremiumPerShare, leg.BuyBackPerShare,
-            leg.Fees, net, leg.ReplacesLegId, leg.VoidedAt, leg.VoidReason);
+            leg.Fees, net, leg.ReplacesLegId, leg.VoidedAt, leg.VoidReason, IsEarly(leg.Kind, leg.FilledAt, leg.Expiry));
     }
 
     private static CyclePrices WithEntry(CyclePrices prices, ScanCandidate? candidate) =>
@@ -143,7 +184,8 @@ public static class CycleViews
             resolved.BuyBackPerShare,
             resolved.Fees,
             resolved.Net,
-            resolved.ReplacesIndex is { } index ? legs[index].Id : null);
+            resolved.ReplacesIndex is { } index ? legs[index].Id : null,
+            Early: IsEarly(leg.Kind, leg.FilledAt, resolved.Expiry));
 
     private static RealizedView Realized(WheelCycle cycle, IReadOnlyList<Leg> legs, ResolvedSequence sequence)
     {
