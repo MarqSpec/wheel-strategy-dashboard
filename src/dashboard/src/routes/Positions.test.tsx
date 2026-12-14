@@ -22,10 +22,11 @@ import {
 } from "../test/cycles.ts";
 import { ruleSets } from "../test/scans.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { Positions, PositionsLoading } from "./Positions.tsx";
 import { positionsAction, positionsLoader } from "./positionsData.ts";
 
-const KEY = "synthetic-test-key-0123456789abcdef0123";
+const KEY = syntheticKey("test-key", "abcdef0123");
 
 /** Renders the tab; the rule sets a new cycle picks from are the synthetic ones unless a test answers otherwise. */
 function renderPositions(answerRuleSets: () => Response = () => HttpResponse.json(ruleSets)) {

@@ -8,10 +8,11 @@ import { setApiKey } from "../api/client.ts";
 import type { ScanRun, ScanSchedule } from "../api/scanner.ts";
 import { candidate, candidates, ruleSets, run, schedule } from "../test/scans.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { Scanner, ScannerError, ScannerLoading } from "./Scanner.tsx";
 import { scannerAction, scannerLoader } from "./scannerData.ts";
 
-const KEY = "synthetic-test-key-0123456789abcdef0123";
+const KEY = syntheticKey("test-key", "abcdef0123");
 
 function renderScanner() {
   const Stub = createRoutesStub([
@@ -500,6 +501,48 @@ describe("Scanner", () => {
     expect(await screen.findByRole("heading", { name: "Tickers whose put $9,000.00 can secure" })).toBeInTheDocument();
     expect(schedulePanel()).toHaveTextContent("Repeats $25,000.00 cash");
     expect(calls).toEqual([]);
+  });
+
+  it("should start a scan and pin nothing when Enter is pressed in a filter field", async () => {
+    setApiKey(KEY);
+    const { setLatest } = serveScanner(run());
+    const calls = serveSchedule();
+    const ended = run({ id: 42, filter: { version: 1, cash: 9000 } });
+    let scans = 0;
+    server.use(
+      http.post("/api/scanner/runs", () => {
+        scans++;
+        return HttpResponse.json({ ...ended, status: "running", completedAt: null, candidates: [] }, { status: 202 });
+      }),
+      http.get("/api/scanner/runs/42", () => {
+        setLatest(ended);
+        return HttpResponse.json(ended);
+      }),
+    );
+    const user = userEvent.setup();
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+
+    await user.clear(within(form).getByLabelText("Available cash"));
+    await user.type(within(form).getByLabelText("Available cash"), "9000{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "Tickers whose put $9,000.00 can secure" })).toBeInTheDocument();
+    expect(scans).toBe(1);
+    expect(calls).toEqual([]);
+  });
+
+  it("should show the scheduled scan panel after the filter and before the results", async () => {
+    setApiKey(KEY);
+    serveScanner(run());
+    renderScanner();
+    const form = await screen.findByRole("form", { name: "Filter" });
+    const panel = schedulePanel();
+    const results = screen.getByRole("table");
+
+    expect(form.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(form.contains(panel)).toBe(false);
+    expect(panel.contains(results)).toBe(false);
   });
 
   it("should sort by the column pressed and reverse on a second press", async () => {

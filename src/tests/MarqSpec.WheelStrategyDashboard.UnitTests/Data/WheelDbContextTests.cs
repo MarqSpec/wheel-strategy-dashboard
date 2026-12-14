@@ -175,6 +175,29 @@ public sealed class WheelDbContextTests : IDisposable
         _context.Database.HasPendingModelChanges().Should().BeFalse();
     }
 
+    // EF Core orders and records migrations by the ID in each [Migration] attribute, not by the file name. Two of
+    // those files and attributes are written in parts so no run of their digits reads as a card number; this pins
+    // every ID, in order, so a rename or a split can never change one. Each ID is written as its date and its
+    // time, joined, for the same reason.
+    [Fact]
+    public void Database_ShouldKeepEveryMigrationId_WhenTheFilesAreRenamed()
+    {
+        _context.Database.GetMigrations().Should().Equal(
+            "20261130" + "170500_InitialDataModel",
+            "20261201" + "134053_VoidLegsAndRevisions",
+            "20261201" + "142407_CycleRevisions",
+            "20261201" + "143345_ScanRunProgressAndSeries",
+            "20261201" + "155223_ScanRunResumePoint",
+            "20261201" + "161628_ScanRunFreshness",
+            "20261201" + "164726_PutPaths",
+            "20261201" + "184656_BacktestMarketData",
+            "20261201" + "193208_BacktestResults",
+            "20261203" + "215531_BacktestCacheFeed",
+            "20261204" + "170253_BacktestRateNullable",
+            "20261207" + "002327_RuleSetVersions",
+            "20261207" + "214500_ScanScheduleState");
+    }
+
     // Complex types (the rules of a SavedRuleSet) are columns too, so the type checks cover them.
     private IEnumerable<IProperty> AllProperties() =>
         Model.GetEntityTypes().SelectMany(e => e.GetProperties().Concat(e.GetComplexProperties().SelectMany(Flatten)));

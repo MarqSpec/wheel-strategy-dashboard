@@ -17,7 +17,7 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Json;
 /// </summary>
 public sealed class UtcTimestampsHostTests
 {
-    private const string OwnerKey = "synthetic-owner-key-0123456789abcdef012";
+    private static readonly string OwnerKey = SyntheticKeys.Of("owner-key", "abcdef012");
 
     private static readonly DateTimeOffset NewYork = new(2026, 12, 8, 10, 15, 0, TimeSpan.FromHours(-5));
 

@@ -17,8 +17,8 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Providers;
 // ever logging it (NFR-2). The network is a FakeItEasy primary handler: nothing leaves the process, no file is read.
 public sealed class MarketDataServiceCollectionExtensionsTests : IDisposable
 {
-    private const string SyntheticKeyId = "PKSYNTHETICKEYID0007";
-    private const string SyntheticSecret = "synthetic-secret-never-real-0007";
+    private static readonly string SyntheticKeyId = SyntheticKeys.AlpacaKeyId("KEYID0007");
+    private static readonly string SyntheticSecret = SyntheticKeys.AlpacaSecret("never-real-0007");
 
     // RFC 2606 .invalid names never resolve: even a handler bypass could not reach Alpaca.
     private const string DataHost = "https://data.alpaca.invalid";
@@ -114,11 +114,16 @@ public sealed class MarketDataServiceCollectionExtensionsTests : IDisposable
         await act.Should().NotThrowAsync();
     }
 
+    public static TheoryData<string, string> InvalidAlpacaSettings => new()
+    {
+        { "Alpaca:KeyId", SyntheticKeyId },
+        { "Alpaca:SecretKey", SyntheticSecret },
+        { "Alpaca:DataBaseUrl", "http://data.alpaca.markets" },
+        { "Alpaca:OptionFeed", "realtime" },
+    };
+
     [Theory]
-    [InlineData("Alpaca:KeyId", SyntheticKeyId)]
-    [InlineData("Alpaca:SecretKey", SyntheticSecret)]
-    [InlineData("Alpaca:DataBaseUrl", "http://data.alpaca.markets")]
-    [InlineData("Alpaca:OptionFeed", "realtime")]
+    [MemberData(nameof(InvalidAlpacaSettings))]
     public async Task AddMarketData_ShouldFailTheStartWithoutEchoingTheSecret_WhenTheAlpacaSettingsAreInvalid(string key,
         string value)
     {

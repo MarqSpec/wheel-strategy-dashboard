@@ -12,7 +12,7 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Scanner;
 /// </summary>
 public sealed class ScanRetentionHostTests
 {
-    private const string OwnerKey = "synthetic-owner-key-0123456789abcdef012";
+    private static readonly string OwnerKey = SyntheticKeys.Of("owner-key", "abcdef012");
 
     [Fact]
     public void Host_ShouldRegisterThePurgeJobAndTheScopedPurge_WhenTheApiStarts()

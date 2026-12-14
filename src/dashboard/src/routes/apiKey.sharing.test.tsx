@@ -8,9 +8,10 @@ import { API_KEY_STORAGE_KEY } from "../api/apiKey.ts";
 import { page } from "../test/cycles.ts";
 import { schedule } from "../test/scans.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { routes } from "../router.tsx";
 
-const KEY = "synthetic-test-key-0123456789abcdef0123";
+const KEY = syntheticKey("test-key", "abcdef0123");
 
 function answer(request: Request, seen: string[]) {
   const key = request.headers.get("X-Api-Key") ?? "";

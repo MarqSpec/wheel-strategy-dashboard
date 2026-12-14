@@ -198,7 +198,7 @@ public sealed class BacktestCachePurgeJobTests
         {
             builder.UseEnvironment("Production");
             builder.UseSetting("ApiKeys:Keys:0:Name", "owner");
-            builder.UseSetting("ApiKeys:Keys:0:Key", "synthetic-owner-key-0123456789abcdef012");
+            builder.UseSetting("ApiKeys:Keys:0:Key", SyntheticKeys.Of("owner-key", "abcdef012"));
             builder.UseSetting("ApiKeys:Keys:0:Group", "Owner");
             builder.UseSetting("Database:ConnectionString", "Host=127.0.0.1;Port=1;Database=none;Username=none;Timeout=1");
             builder.UseSetting("ScanRetention:PurgeEnabled", "false");

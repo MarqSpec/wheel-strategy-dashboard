@@ -52,7 +52,8 @@ from request latency.
 
 The API maps no health-check endpoint of its own. `GET /metrics` answering is the sign it is up. With a key
 configured it needs a key holding `metrics:read`, like every other route, so a probe without a key gets 401
-([`INTERFACES.md`](INTERFACES.md) D.1, D-24). In [`compose.yaml`](compose.yaml) Postgres has a health check (`pg_isready`), and the API starts only once
+([`INTERFACES.md`](INTERFACES.md) D.1, D-24). The health check after a deploy calls it the same way
+([`DEPLOYMENT.md`](DEPLOYMENT.md) §9). In [`compose.yaml`](compose.yaml) Postgres has a health check (`pg_isready`), and the API starts only once
 it passes.
 
 ## 4. Logs

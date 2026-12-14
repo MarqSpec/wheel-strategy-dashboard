@@ -19,9 +19,9 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Positions;
 // provider.
 public sealed class PositionsEndpointsHostTests : IDisposable
 {
-    private const string ReaderKey = "synthetic-positions-reader-0123456789abcd";
-    private const string WriterKey = "synthetic-positions-writer-0123456789abcd";
-    private const string ScannerKey = "synthetic-scanner-reader-0123456789abcdef";
+    private static readonly string ReaderKey = SyntheticKeys.Of("positions-reader", "abcd");
+    private static readonly string WriterKey = SyntheticKeys.Of("positions-writer", "abcd");
+    private static readonly string ScannerKey = SyntheticKeys.Of("scanner-reader", "abcdef");
 
     private static readonly DateTimeOffset Filled = new(2026, 3, 2, 15, 0, 0, TimeSpan.Zero);
 
@@ -88,10 +88,23 @@ public sealed class PositionsEndpointsHostTests : IDisposable
         return json.RootElement.GetProperty("errors").Clone();
     }
 
+    // No key, a key without positions:read, and one with it.
+    public static TheoryData<string?, HttpStatusCode> PositionsReadOrNoKey => new()
+    {
+        { null, HttpStatusCode.Unauthorized },
+        { ScannerKey, HttpStatusCode.Forbidden },
+        { ReaderKey, HttpStatusCode.OK },
+    };
+
+    // A key without positions:read, and one with it.
+    public static TheoryData<string, HttpStatusCode> PositionsRead => new()
+    {
+        { ScannerKey, HttpStatusCode.Forbidden },
+        { ReaderKey, HttpStatusCode.OK },
+    };
+
     [Theory]
-    [InlineData(null, HttpStatusCode.Unauthorized)]
-    [InlineData(ScannerKey, HttpStatusCode.Forbidden)]
-    [InlineData(ReaderKey, HttpStatusCode.OK)]
+    [MemberData(nameof(PositionsReadOrNoKey))]
     public async Task ListCycles_ShouldNeedPositionsRead_WhenCalled(string? key, HttpStatusCode expected)
     {
         A.CallTo(() => _cycles.ListAsync(A<CycleFilter>._, A<int>._, A<long?>._, A<CancellationToken>._))
@@ -357,8 +370,7 @@ public sealed class PositionsEndpointsHostTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ScannerKey, HttpStatusCode.Forbidden)]
-    [InlineData(ReaderKey, HttpStatusCode.OK)]
+    [MemberData(nameof(PositionsRead))]
     public async Task ListLegRevisions_ShouldNeedPositionsRead_WhenCalled(string key, HttpStatusCode expected)
     {
         A.CallTo(() => _cycles.ListLegRevisionsAsync(3, 9, A<CancellationToken>._)).Returns(
@@ -377,8 +389,7 @@ public sealed class PositionsEndpointsHostTests : IDisposable
         }
     }
     [Theory]
-    [InlineData(ScannerKey, HttpStatusCode.Forbidden)]
-    [InlineData(ReaderKey, HttpStatusCode.OK)]
+    [MemberData(nameof(PositionsRead))]
     public async Task ListCycleRevisions_ShouldNeedPositionsRead_WhenCalled(string key, HttpStatusCode expected)
     {
         A.CallTo(() => _cycles.ListCycleRevisionsAsync(3, A<CancellationToken>._)).Returns(

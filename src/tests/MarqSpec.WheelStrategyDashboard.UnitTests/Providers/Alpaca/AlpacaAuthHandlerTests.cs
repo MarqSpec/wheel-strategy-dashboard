@@ -23,25 +23,33 @@ public class AlpacaAuthHandlerTests
     [Fact]
     public async Task SendAsync_ShouldAttachTheKeyAndSecret_WhenBothAreConfigured()
     {
-        var (invoker, _, sent) = Create(new AlpacaOptions { KeyId = "PKSYNTHETIC0004", SecretKey = "synthetic-secret-0004" });
+        var (invoker, _, sent) = Create(new AlpacaOptions
+        {
+            KeyId = SyntheticKeys.AlpacaKeyId("0004"),
+            SecretKey = SyntheticKeys.AlpacaSecret("0004"),
+        });
 
         await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://data.example.test/x"), CancellationToken.None);
 
         var request = sent.Should().ContainSingle().Subject;
-        request.Headers.GetValues(AlpacaAuthHandler.KeyIdHeader).Should().Equal("PKSYNTHETIC0004");
-        request.Headers.GetValues(AlpacaAuthHandler.SecretKeyHeader).Should().Equal("synthetic-secret-0004");
+        request.Headers.GetValues(AlpacaAuthHandler.KeyIdHeader).Should().Equal(SyntheticKeys.AlpacaKeyId("0004"));
+        request.Headers.GetValues(AlpacaAuthHandler.SecretKeyHeader).Should().Equal(SyntheticKeys.AlpacaSecret("0004"));
     }
 
     [Fact]
     public async Task SendAsync_ShouldReplaceAnyCredentialAlreadyOnTheRequest_WhenOneIsSet()
     {
-        var (invoker, _, sent) = Create(new AlpacaOptions { KeyId = "PKSYNTHETIC0005", SecretKey = "synthetic-secret-0005" });
+        var (invoker, _, sent) = Create(new AlpacaOptions
+        {
+            KeyId = SyntheticKeys.AlpacaKeyId("0005"),
+            SecretKey = SyntheticKeys.AlpacaSecret("0005"),
+        });
         var request = new HttpRequestMessage(HttpMethod.Get, "https://data.example.test/x");
         request.Headers.TryAddWithoutValidation(AlpacaAuthHandler.KeyIdHeader, "someone-elses");
 
         await invoker.SendAsync(request, CancellationToken.None);
 
-        sent.Single().Headers.GetValues(AlpacaAuthHandler.KeyIdHeader).Should().Equal("PKSYNTHETIC0005");
+        sent.Single().Headers.GetValues(AlpacaAuthHandler.KeyIdHeader).Should().Equal(SyntheticKeys.AlpacaKeyId("0005"));
     }
 
     [Fact]

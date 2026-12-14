@@ -6,14 +6,15 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 // message may carry a key (NFR-2).
 public class ApiKeyOptionsValidatorTests
 {
-    private const string OwnerKey = "synthetic-owner-key-0123456789abcdef0123";
-    private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
+    private static readonly string OwnerKey = SyntheticKeys.Of("owner-key", "abcdef0123");
+    private static readonly string ReaderKey = SyntheticKeys.Of("reader-key", "abcdef012");
 
     private static readonly ApiKeyOptionsValidator Sut = new();
 
-    private static ApiKeyEntry Entry(string name = "owner", string key = OwnerKey, string? group = null,
+    // key: null means OwnerKey, which is built at run time and so cannot be the default itself.
+    private static ApiKeyEntry Entry(string name = "owner", string? key = null, string? group = null,
         params string[] permissions) =>
-        new() { Name = name, Key = key, Group = group, Permissions = [.. permissions] };
+        new() { Name = name, Key = key ?? OwnerKey, Group = group, Permissions = [.. permissions] };
 
     private static ApiKeyOptions Options(params ApiKeyEntry[] keys) => new() { Keys = [.. keys] };
 
@@ -167,9 +168,9 @@ public class ApiKeyOptionsValidatorTests
     [Fact]
     public void Validate_ShouldNotEchoAnyConfiguredValue_WhenEveryRuleFails()
     {
-        var shortKey = "synthetic-short-key";
-        var keyInPermissionField = "synthetic-key-in-permission-field-0123456789";
-        var keyInGroupField = "synthetic-key-in-group-field-0123456789abcd";
+        var shortKey = SyntheticKeys.Named("short-key");
+        var keyInPermissionField = SyntheticKeys.Of("key-in-permission-field", "");
+        var keyInGroupField = SyntheticKeys.Of("key-in-group-field", "abcd");
 
         var result = Sut.Validate(null, Options(
             Entry(name: "a", key: shortKey, permissions: keyInPermissionField),

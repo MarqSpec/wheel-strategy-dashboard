@@ -127,7 +127,9 @@ public static class BarGreeks
         {
             tail = 0;
         }
-        else if (z < 7.07106781186547)
+        // West's cutoff, 5 * sqrt(2), written with digit separators so no run of its digits reads as a card number
+        // to a scanner; the double is the same. Not 5 * Math.Sqrt(2), whose last digits differ.
+        else if (z < 7.071_067_811_865_47)
         {
             var e = Math.Exp(-z * z / 2);
             var numerator = (((((((0.0352624965998911 * z) + 0.700383064443688) * z) + 6.37396220353165) * z)

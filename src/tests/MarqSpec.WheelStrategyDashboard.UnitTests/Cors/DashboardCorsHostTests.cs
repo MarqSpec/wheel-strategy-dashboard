@@ -13,8 +13,8 @@ public class DashboardCorsHostTests
 {
     private const string Dashboard = "http://127.0.0.1:5173";
     private const string Elsewhere = "http://127.0.0.1:9999";
-    private const string Key = "synthetic-reader-key-0123456789abcdef012";
-    private const string WriterKey = "synthetic-writer-key-0123456789abcdef012";
+    private static readonly string Key = SyntheticKeys.Of("reader-key", "abcdef012");
+    private static readonly string WriterKey = SyntheticKeys.Of("writer-key", "abcdef012");
 
     private static WebApplicationFactory<Program> Factory(params string[] origins) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>

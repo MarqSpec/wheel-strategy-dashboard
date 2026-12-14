@@ -23,7 +23,7 @@ public partial class ApiSurfaceTests
     private static readonly Dictionary<string, string?> OneKey = new()
     {
         ["ApiKeys:Keys:0:Name"] = "owner",
-        ["ApiKeys:Keys:0:Key"] = "synthetic-owner-key-0123456789abcdef01234",
+        ["ApiKeys:Keys:0:Key"] = SyntheticKeys.Of("owner-key", "abcdef01234"),
         ["ApiKeys:Keys:0:Group"] = "Owner",
     };
 

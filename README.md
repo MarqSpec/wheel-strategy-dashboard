@@ -73,7 +73,7 @@ The code cites these by section (`DEPLOYMENT.md §3`, `CONVENTIONS.md §8.1`) an
 | `src/*.Core/` | The Wheel math, the rule model, and the EF Core entities and migrations |
 | `src/dashboard/` | The React + TypeScript (Vite) dashboard, served by nginx |
 | `src/tests/` | The unit and integration test projects (xUnit, FakeItEasy) |
-| `scripts/` | `check-versions.sh` (one version everywhere), `deploy.sh` (the hosting hook), `smoke-check.sh`, `run-app-image.sh` (the integration tests against a built image, [`DEPLOYMENT.md`](DEPLOYMENT.md) §5), and their tests in `scripts/tests/` |
+| `scripts/` | `check-versions.sh` (one version everywhere), `run-app-image.sh` (the integration tests against a built image, [`DEPLOYMENT.md`](DEPLOYMENT.md) §5), and their tests in `scripts/tests/`, with `compose-ports.test.sh` (every port on 127.0.0.1 only, NFR-6) |
 | [`Dockerfile`](Dockerfile) · [`compose.yaml`](compose.yaml) | The API image, and the local stack with Postgres, published on 127.0.0.1 only |
 | `images/` | The diagrams and screenshots in this README |
 | [`.env.example`](.env.example) | The names of the variables compose needs; copy it to `.env` |
@@ -115,7 +115,7 @@ To run the API on its own, a key is optional. With none configured it serves wit
 
 ```bash
 export ApiKeys__Keys__0__Name=owner ApiKeys__Keys__0__Group=Owner
-export ApiKeys__Keys__0__Key="$(openssl rand -hex 32)"
+export ApiKeys__Keys__0__Key=$(openssl rand -hex 32)
 dotnet run --project src/*.Api --urls http://localhost:5080
 curl -H "X-Api-Key: $ApiKeys__Keys__0__Key" http://localhost:5080/api/scanner/filter-schema
 ```
@@ -135,6 +135,7 @@ pnpm build                        # type-check and production build
 pnpm test                         # the dashboard's component tests (Vitest)
 dotnet format src/*.slnx --verify-no-changes
 bash scripts/check-versions.sh    # every project carries the one version
+bash scripts/tests/compose-ports.test.sh  # every published port on 127.0.0.1 only (Python 3 with PyYAML)
 ```
 
 ## API keys
@@ -155,9 +156,9 @@ order call. The interface is in [`INTERFACES.md`](INTERFACES.md) Interface A.
 ## Releases
 
 Every project carries one SemVer version, `<Version>` in `Directory.Build.props`, held together by
-`scripts/check-versions.sh`. Images are tagged by that version only. How to build, deploy, smoke-check and roll back
+`scripts/check-versions.sh`. Images are tagged by that version only. How to build, deploy, check and roll back
 a release is [`DEPLOYMENT.md`](DEPLOYMENT.md) §5–§13.
 
 ## Licence
 
-Copyright 2026 Adam Marquette. All rights reserved: see [`LICENSE`](LICENSE).
+Copyright (c) 2026 Adam Marquette. Released under the MIT License: see [`LICENSE`](LICENSE).
