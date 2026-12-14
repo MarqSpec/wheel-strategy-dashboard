@@ -5,8 +5,8 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Providers.Alpaca;
 // CONVENTIONS.md §5, §6, §11: misconfiguration fails at startup, HTTPS only, and no value is echoed.
 public class AlpacaOptionsValidatorTests
 {
-    private const string SyntheticKeyId = "PKSYNTHETICKEYID0001";
-    private const string SyntheticSecret = "synthetic-secret-never-real-0001";
+    private static readonly string SyntheticKeyId = SyntheticKeys.AlpacaKeyId("KEYID0001");
+    private static readonly string SyntheticSecret = SyntheticKeys.AlpacaSecret("never-real-0001");
 
     private static readonly AlpacaOptionsValidator Validator = new();
 
@@ -23,10 +23,15 @@ public class AlpacaOptionsValidatorTests
             .Succeeded.Should().BeTrue();
     }
 
+    public static TheoryData<string, string> OnlyOneOfTheKeyAndSecret => new()
+    {
+        { SyntheticKeyId, "" },
+        { "", SyntheticSecret },
+        { SyntheticKeyId, "   " },
+    };
+
     [Theory]
-    [InlineData(SyntheticKeyId, "")]
-    [InlineData("", SyntheticSecret)]
-    [InlineData(SyntheticKeyId, "   ")]
+    [MemberData(nameof(OnlyOneOfTheKeyAndSecret))]
     public void Validate_ShouldFail_WhenOnlyOneOfTheKeyAndSecretIsConfigured(string keyId, string secret)
     {
         var result = Validator.Validate(null, new AlpacaOptions { KeyId = keyId, SecretKey = secret });
@@ -119,9 +124,11 @@ public class AlpacaOptionsTests
     [Fact]
     public void ToString_ShouldRedactTheKeyAndSecret_WhenBothAreConfigured()
     {
-        var options = new AlpacaOptions { KeyId = "PKSYNTHETICKEYID0002", SecretKey = "synthetic-secret-0002" };
+        var keyId = SyntheticKeys.AlpacaKeyId("KEYID0002");
+        var secret = SyntheticKeys.AlpacaSecret("0002");
+        var options = new AlpacaOptions { KeyId = keyId, SecretKey = secret };
 
-        options.ToString().Should().NotContain("PKSYNTHETICKEYID0002").And.NotContain("synthetic-secret-0002");
+        options.ToString().Should().NotContain(keyId).And.NotContain(secret);
     }
 
     [Theory]

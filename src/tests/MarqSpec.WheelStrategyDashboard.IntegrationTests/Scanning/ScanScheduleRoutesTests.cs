@@ -91,6 +91,45 @@ public sealed class ScanScheduleRoutesTests : IAsyncLifetime
         schedule.GetProperty("nextRunAt").ValueKind.Should().Be(JsonValueKind.Null, "with no filter pinned nothing is scheduled");
     }
 
+    // The pin route reads its body as the scan route does (ReadFilterAsync, ScanFilterDocument): one leading UTF-8
+    // byte-order mark is ignored (D-25), and a field name escaping a lone surrogate is refused as a 400 under `body`
+    // with the scan route's message, leaving the pinned filter as it was.
+    [Fact]
+    public async Task PinFilter_ShouldIgnoreOneLeadingByteOrderMark_AsTheScanRouteDoes()
+    {
+        await using var server = await StartAsync();
+
+        using var pinned = await SendBytesAsync(server, HttpMethod.Put, "/api/scanner/schedule/filter", _runnerKey,
+            Encoding.UTF8.GetBytes('\uFEFF' + PinnedDocument));
+        using var read = await SendAsync(server, HttpMethod.Get, "/api/scanner/schedule", _readerKey);
+
+        pinned.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await JsonAsync(pinned)).GetProperty("filter").GetProperty("cash").GetDecimal().Should().Be(250_000m);
+        var schedule = await JsonAsync(read);
+        schedule.GetProperty("filter").GetProperty("cash").GetDecimal().Should().Be(250_000m);
+        schedule.GetProperty("filter").GetProperty("maxSharePrice").GetDecimal().Should().Be(400m);
+    }
+
+    [Theory]
+    [InlineData("""{"\uD800":1,"version":1,"cash":1000}""")]
+    [InlineData("""{"version":1,"cash":1000,"entry":{"\uDC00":1}}""")]
+    public async Task PinFilter_ShouldRefuseTheBody_WhenAFieldNameEscapesALoneSurrogate(string body)
+    {
+        await using var server = await StartAsync();
+        using var pinned = await SendAsync(server, HttpMethod.Put, "/api/scanner/schedule/filter", _runnerKey, PinnedDocument);
+        pinned.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var refused = await SendAsync(server, HttpMethod.Put, "/api/scanner/schedule/filter", _runnerKey, body);
+        using var read = await SendAsync(server, HttpMethod.Get, "/api/scanner/schedule", _readerKey);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        refused.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var errors = (await JsonAsync(refused)).GetProperty("errors");
+        errors.EnumerateObject().Select(e => e.Name).Should().Equal("body");
+        errors.GetProperty("body")[0].GetString().Should().Be("The body holds a lone surrogate (\\uD800 to \\uDFFF with no pair), which is not text.");
+        (await JsonAsync(read)).GetProperty("filter").GetProperty("cash").GetDecimal().Should().Be(250_000m, "a refused pin leaves the pinned filter alone");
+    }
+
     private async Task<AppServer> StartAsync()
     {
         var server = AppServer.Start(new Dictionary<string, string>
@@ -129,6 +168,16 @@ public sealed class ScanScheduleRoutesTests : IAsyncLifetime
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         }
 
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> SendBytesAsync(AppServer server, HttpMethod method, string path, string key,
+        byte[] body)
+    {
+        using var client = new HttpClient { BaseAddress = server.BaseAddress };
+        using var request = new HttpRequestMessage(method, path) { Content = new ByteArrayContent(body) };
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        request.Headers.Add("X-Api-Key", key);
         return await client.SendAsync(request);
     }
 

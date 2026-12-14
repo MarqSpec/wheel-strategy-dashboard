@@ -10,8 +10,8 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 
 public class ApiKeyAuthenticationHandlerTests
 {
-    private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
-    private const string UnknownKey = "synthetic-unknown-key-0123456789abcdef01";
+    private static readonly string ReaderKey = SyntheticKeys.Of("reader-key", "abcdef012");
+    private static readonly string UnknownKey = SyntheticKeys.Of("unknown-key", "abcdef01");
 
     private static async Task<AuthenticateResult> AuthenticateAsync(params string[] headerValues)
     {

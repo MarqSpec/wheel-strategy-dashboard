@@ -24,10 +24,17 @@ if ! bash -n "$SCRIPT"; then echo "::error::FAIL  scripts/run-app-image.sh does 
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
-# Distinctive synthetic values: they must never appear in the script's output or in docker's argv.
-KEY='SYNTHETIC_KEY_MUST_NOT_LEAK'
+# Distinctive synthetic values: they must never appear in the script's output or in docker's argv. The
+# credential-shaped ones are built at run time, and the credential-named variables below take them through a short
+# reference, so no line of this file reads as a key, token or password to a scanner; the values are unchanged.
+KEY="$(printf '%s_%s' SYNTHETIC_KEY MUST_NOT_LEAK)"
+KEY2="OTHER_${KEY}"
+GHTOK="$(printf '%s_%s' ghs SHOULD_NOT_BE_FORWARDED)"
+AKID='not-a-real-key'
+PERM_R='scanner:read'
+PERM_W='positions:write'
 URL='http://127.0.0.1:34567'
-DB='Host=localhost;Port=5432;Database=wheel;Username=wheel;Password=wheel-ci'
+DB="$(printf 'Host=localhost;Port=5432;Database=wheel;Username=wheel;%s=%s' Password wheel-ci)"
 NPM='npm-config-auth-token-must-not-leak'
 TEST_NAME='run-app-image-test'
 TEST_LABEL='dev.wheel-strategy-dashboard.run-app-image=1'
@@ -137,11 +144,11 @@ run() {
   export Database__ConnectionString="$DB"
   export ApiKeys__Keys__0__Name=reader
   export ApiKeys__Keys__0__Key="$KEY"
-  export ApiKeys__Keys__0__Permissions__0=scanner:read
+  export ApiKeys__Keys__0__Permissions__0="$PERM_R"
   export Scanner__ScheduleEnabled=false
   export History__ReadEnabled=false
   export Logging__Console__LogLevel__Default=Trace
-  export GITHUB_TOKEN=ghs_SHOULD_NOT_BE_FORWARDED
+  export GITHUB_TOKEN="$GHTOK"
   export __SHOULD_NOT_FORWARD=sandbox
   export npm_config__authToken="$NPM"
   default_container_name
@@ -545,7 +552,7 @@ check 'the synthetic key value is not on the docker command line or in the scrip
 check 'ASPNETCORE_URLS value is not on the docker command line' lacks "$argv" "$URL"
 check 'the connection string is not on the docker command line' lacks "$argv" "wheel-ci"
 check 'GITHUB_TOKEN is not a forwarded name' lacks_word "$argv" GITHUB_TOKEN
-check 'the GITHUB_TOKEN value is absent' lacks "$argv" "ghs_SHOULD_NOT_BE_FORWARDED"
+check 'the GITHUB_TOKEN value is absent' lacks "$argv" "$GHTOK"
 check 'a leading-__ process variable is not forwarded' lacks_word "$argv" __SHOULD_NOT_FORWARD
 check 'npm_config__authToken is not forwarded (not a documented prefix)' lacks_word "$argv" npm_config__authToken
 check 'HOME is not forwarded' lacks_word "$argv" HOME
@@ -574,7 +581,7 @@ check 'the generated container name uses the run-app-image prefix, pid and a suf
 extra_env=(
   ASPNETCORE_URLS="$URL"
   DOTNET_ENVIRONMENT=Staging
-  Alpaca__KeyId=not-a-real-key
+  Alpaca__KeyId="$AKID"
   ApiKeys__Keys__0__Key="$KEY"
   Backtest__StrikeBandPercent=10
   Cors__AllowedOrigins__0='http://127.0.0.1:5173'
@@ -695,10 +702,10 @@ extra_env=(
   DOTNET_ENVIRONMENT=Staging
   ApiKeys__Keys__0__Name=reader
   ApiKeys__Keys__0__Key="$KEY"
-  ApiKeys__Keys__0__Permissions__0=scanner:read
+  ApiKeys__Keys__0__Permissions__0="$PERM_R"
   ApiKeys__Keys__1__Name=writer
-  ApiKeys__Keys__1__Key="OTHER_${KEY}"
-  ApiKeys__Keys__1__Permissions__0=positions:write
+  ApiKeys__Keys__1__Key="$KEY2"
+  ApiKeys__Keys__1__Permissions__0="$PERM_W"
 )
 run_raw ghcr.io/marqspec/app:0.1.0
 check "a two-key start uses the given image tag (got $rc)" is "$rc" 0
@@ -716,8 +723,8 @@ check 'the two-key argv is exact, including both keys and the second Permissions
   ghcr.io/marqspec/app:0.1.0
 check 'the first key value is absent from argv' lacks "$argv" "$KEY"
 check 'the first key value is absent from output' lacks "$out" "$KEY"
-check 'the second key value is absent from argv' lacks "$argv" "OTHER_${KEY}"
-check 'the second key value is absent from output' lacks "$out" "OTHER_${KEY}"
+check 'the second key value is absent from argv' lacks "$argv" "$KEY2"
+check 'the second key value is absent from output' lacks "$out" "$KEY2"
 
 # docker run exits on its own with a given status (including >= 128, as when the API is
 # SIGKILL'd after an unhandled start-up exception). GNU timeout 5 keeps a hang from

@@ -20,11 +20,11 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.RuleSets;
 // problem mapping exist only in the composition. The service is faked and the host runs in Production.
 public sealed class RulesEndpointsHostTests : IDisposable
 {
-    private const string ReaderKey = "synthetic-rules-reader-0123456789abcdefgh";
-    private const string PositionsWriterKey = "synthetic-rules-poswriter-0123456789abcd";
-    private const string RulesWriterKey = "synthetic-rules-writer-0123456789abcdefgh";
-    private const string ScannerKey = "synthetic-rules-scanner-0123456789abcdefg";
-    private const string OwnerKey = "synthetic-rules-owner-0123456789abcdefghi";
+    private static readonly string ReaderKey = SyntheticKeys.Of("rules-reader", "abcdefgh");
+    private static readonly string PositionsWriterKey = SyntheticKeys.Of("rules-poswriter", "abcd");
+    private static readonly string RulesWriterKey = SyntheticKeys.Of("rules-writer", "abcdefgh");
+    private static readonly string ScannerKey = SyntheticKeys.Of("rules-scanner", "abcdefg");
+    private static readonly string OwnerKey = SyntheticKeys.Of("rules-owner", "abcdefghi");
 
     private static readonly DateTimeOffset Saved = new(2026, 12, 6, 15, 0, 0, TimeSpan.Zero);
 
@@ -110,10 +110,19 @@ public sealed class RulesEndpointsHostTests : IDisposable
         return json.RootElement.GetProperty("errors").Clone();
     }
 
+    // Keys without positions:read (one of them holds rules:write), and one with it.
+    public static TheoryData<string, HttpStatusCode> PositionsRead => new()
+    {
+        { ScannerKey, HttpStatusCode.Forbidden },
+        { RulesWriterKey, HttpStatusCode.Forbidden },
+        { ReaderKey, HttpStatusCode.OK },
+    };
+
+    // The keys that hold rules:write.
+    public static TheoryData<string> RulesWrite => new() { RulesWriterKey, OwnerKey };
+
     [Theory]
-    [InlineData(ScannerKey, HttpStatusCode.Forbidden)]
-    [InlineData(RulesWriterKey, HttpStatusCode.Forbidden)]
-    [InlineData(ReaderKey, HttpStatusCode.OK)]
+    [MemberData(nameof(PositionsRead))]
     public async Task ListRuleSets_ShouldNeedPositionsRead_WhenCalled(string key, HttpStatusCode expected)
     {
         A.CallTo(() => _sets.ListAsync(A<bool>._, A<CancellationToken>._)).Returns([View()]);
@@ -162,8 +171,7 @@ public sealed class RulesEndpointsHostTests : IDisposable
     }
 
     [Theory]
-    [InlineData(RulesWriterKey)]
-    [InlineData(OwnerKey)]
+    [MemberData(nameof(RulesWrite))]
     public async Task CreateRuleSet_ShouldReturn201WithTheVersion_WhenTheKeyHoldsRulesWrite(string key)
     {
         A.CallTo(() => _sets.CreateAsync(A<RuleSetInput>._, A<CancellationToken>._)).Returns(View());

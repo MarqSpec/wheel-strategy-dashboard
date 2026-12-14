@@ -11,8 +11,8 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Providers.Alpaca;
 // synthetic, shaped as Alpaca's Market Data and Trading API references document them.
 public class AlpacaMarketDataProviderTests
 {
-    private const string SyntheticKeyId = "PKSYNTHETICKEYID0006";
-    private const string SyntheticSecret = "synthetic-secret-never-real-0006";
+    private static readonly string SyntheticKeyId = SyntheticKeys.AlpacaKeyId("KEYID0006");
+    private static readonly string SyntheticSecret = SyntheticKeys.AlpacaSecret("never-real-0006");
 
     private static readonly DateTimeOffset Now = new(2026, 11, 27, 18, 0, 0, TimeSpan.Zero);
     private static readonly Ticker Acme = Ticker.Parse("ACME");

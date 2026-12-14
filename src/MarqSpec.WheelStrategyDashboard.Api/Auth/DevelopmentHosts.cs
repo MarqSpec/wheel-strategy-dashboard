@@ -30,4 +30,22 @@ public static class DevelopmentHosts
         var hosts = allowedHosts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return hosts.Length == 0 || hosts.Any(host => host == "*");
     }
+
+    /// <summary>
+    /// The list the host filter is given: each entry trimmed and empty entries dropped, so <c>"localhost ;127.0.0.1"</c>
+    /// becomes <c>"localhost;127.0.0.1"</c>. ASP.NET Core's host filter splits on <c>;</c> without trimming, so a
+    /// padded entry would match no <c>Host</c>, while <see cref="IsWildcard"/> trims and counts it as a host. Null when
+    /// the list is missing or names no entry: the caller then leaves the configured value as it is, because an empty
+    /// list would make the filter answer every host.
+    /// </summary>
+    public static string? Trimmed(string? allowedHosts)
+    {
+        if (allowedHosts is null)
+        {
+            return null;
+        }
+
+        var hosts = allowedHosts.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return hosts.Length == 0 ? null : string.Join(';', hosts);
+    }
 }

@@ -330,5 +330,4 @@ These are the checks a build server should gate on:
   change may ride a minor bump.
 - **Images are tagged by version**, `:X.Y.Z`, with the same value in their `org.opencontainers.image.version`
   label; a commit hash is only the `org.opencontainers.image.revision` label. A released version (git tag `vX.Y.Z`)
-  is never rebuilt: bump first. Rolling back is deploying an earlier `:X.Y.Z` with
-  [`scripts/deploy.sh`](scripts/deploy.sh) ([`DEPLOYMENT.md`](DEPLOYMENT.md) §9).
+  is never rebuilt: bump first. Rolling back is deploying an earlier `:X.Y.Z` ([`DEPLOYMENT.md`](DEPLOYMENT.md) §9).

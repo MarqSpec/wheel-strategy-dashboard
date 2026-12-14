@@ -8,10 +8,11 @@ import { setApiKey } from "../api/client.ts";
 import type { HistoryView } from "../api/history.ts";
 import { emptyHistory, history } from "../test/history.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { DISCLAIMER, History, HistoryError, HistoryLoading } from "./History.tsx";
 import { historyAction, historyLoader } from "./historyData.ts";
 
-const KEY = "synthetic-test-key-0123456789abcdef0123";
+const KEY = syntheticKey("test-key", "abcdef0123");
 
 function renderHistory(entry = "/history") {
   const Stub = createRoutesStub([

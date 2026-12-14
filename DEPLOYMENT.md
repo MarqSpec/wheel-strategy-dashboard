@@ -23,8 +23,8 @@ Each must hold in every environment; the failure beside it is what you see when 
 | Invariant | When it breaks |
 |---|---|
 | **Nothing places an order** (D-8): no component calls an order, position or account endpoint of a broker, paper included | No symptom at run time: a call that places an order succeeds. `ProviderSurfaceTests` and `ApiSurfaceTests` (every route and permission name) are the catch |
-| **Every published port is bound to `127.0.0.1`** (NFR-6) | The API, the dashboard or Postgres answers from another machine on the network. Every `ports` entry in `compose.yaml` starts with `127.0.0.1:` |
-| **One image, every environment**: the host runs the `:X.Y.Z` that was built, never a rebuild (§5, §11) | The Railway adapter fails a deployment that runs another digest |
+| **Every published port is bound to `127.0.0.1`** (NFR-6) | The API, the dashboard or Postgres answers from another machine on the network. Every `ports` entry in `compose.yaml` starts with `127.0.0.1:`, and `bash scripts/tests/compose-ports.test.sh` (Python 3 with PyYAML) fails on any port published another way or a service on the host's network |
+| **One image, every environment**: the host runs the `:X.Y.Z` that was built, never a rebuild (§5, §11) | The environment runs an image no release built; this copy does not check for it, so promote the digest (§11) |
 | **Secrets come from the environment**, never from source or the image (`.env` locally) | `docker compose up` refuses to start (`set POSTGRES_PASSWORD in .env`); a committed value is caught only by review ([`ARCHITECTURE.md`](ARCHITECTURE.md) T-3) |
 | **With no API key configured the API serves without one** (D-18) | Startup logs a warning naming the environment. A blank, short, padded or repeated key still exits non-zero before serving, and the message names the entry, never the key |
 | **The container listens on 8080**, plain HTTP, as a non-root user; stdout carries diagnostics only | The published port answers nothing, or the host's health check fails |
@@ -37,7 +37,7 @@ Each must hold in every environment; the failure beside it is what you see when 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
 | `ApiKeys__Keys__<n>__Key` | no | none: the API serves without a key (D-18); outside Development that also requires `AllowedHosts` | **Secret.** An API key, at least 32 characters, presented in the `X-Api-Key` header (D-15, D-18, NFR-1). Validated at startup: with no key the API serves without one and logs a warning naming the environment. Outside Development that keyless start refuses unless `AllowedHosts` is set (the next row). A blank, short, padded or repeated key exits non-zero before serving, and the message names the entry, never the key. Held in memory only as its SHA-256 hash; never logged, returned or put in a metric. `<n>` is 0, 1, … |
-| `AllowedHosts` | required when the API is keyless outside Development | ignored in Development only when keyless | Semicolon-separated host names, no `*`, not even as one entry of a list (`a;*`). Outside Development a keyless API refuses to start when this is unset, contains `*`, or names no host (only separators, such as `;`). Development ignores it only when the API is keyless, and then allows loopback plus the Prometheus hosts. A keyed Development API honors an explicit list. If Prometheus scrapes the service, the scrape host must be in the list (D-18, T-12). The list is a defence against DNS rebinding, not access control: a client that reaches the port can send an allowed name as `Host`, and a request with no or an empty `Host` passes (`AllowEmptyHosts` is left at its default, D-18). Only an API key, the bind address or the network in front of the API limits who calls a keyless one (T-14). |
+| `AllowedHosts` | required when the API is keyless outside Development | ignored in Development only when keyless | Semicolon-separated host names, no `*`, not even as one entry of a list (`a;*`). Spaces around an entry are trimmed and empty entries dropped before the host filter reads the list, so `localhost ;127.0.0.1` allows `localhost` and `127.0.0.1`, with or without a key. Outside Development a keyless API refuses to start when this is unset, contains `*`, or names no host (only separators, such as `;`). Development ignores it only when the API is keyless, and then allows loopback plus the Prometheus hosts. A keyed Development API honors an explicit list. If Prometheus scrapes the service, the scrape host must be in the list (D-18, T-12). The list is a defence against DNS rebinding, not access control: a client that reaches the port can send an allowed name as `Host`, and a request with no or an empty `Host` passes (`AllowEmptyHosts` is left at its default, D-18). Only an API key, the bind address or the network in front of the API limits who calls a keyless one (T-14). |
 | `ApiKeys__Keys__<n>__Name` | with each key | — | A unique label for the key (`owner`); never logged or sent to a caller |
 | `ApiKeys__Keys__<n>__Group` · `ApiKeys__Keys__<n>__Permissions__<m>` | at least one, with each key | — | What the key may do: the group `Owner` (every permission) or `ReadOnly` ([`REQUIREMENTS.md`](REQUIREMENTS.md) §2), and/or permissions by name (`scanner:read`, …), united. An unknown name stops startup |
 | `Database__ConnectionString` | yes | — | The Postgres connection string, bound to `DatabaseOptions`. Locally `compose.yaml` builds it from `POSTGRES_PASSWORD`. In Development the API applies the migrations to it at start-up (D-9); in other environments nothing applies them yet. Never committed |
@@ -77,20 +77,6 @@ Each must hold in every environment; the failure beside it is what you see when 
 | `WHEEL_METRICS_KEY` | no | **Secret.** The key a Prometheus scrapes `/metrics` with (D-24), passed in as `ApiKeys__Keys__1__Key` holding `metrics:read` only; Prometheus reads the same value from a file ([`OBSERVABILITY.md`](OBSERVABILITY.md) §1). Set it beside `WHEEL_API_KEY`: alone it is the API's only key |
 | `ALPACA_KEY_ID` / `ALPACA_SECRET_KEY` | no; both or neither | Passed in as `Alpaca__KeyId` / `Alpaca__SecretKey`; empty means the synthetic market |
 
-**The deploy scripts** (`scripts/deploy.sh`, `scripts/smoke-check.sh`) read:
-
-| Variable | Required | Default | Purpose |
-|---|---|---|---|
-| `DEPLOY_PROVIDER` | no | unset (`placeholder`) | `railway` (current), `azure` or `kubectl`. Unset: `deploy.sh` warns that nothing was deployed and exits 0 |
-| `IMAGES` | when a provider is set | — | Space-separated image names, deployed in this order |
-| `RAILWAY_TOKEN` | when the provider is `railway` | — | **Secret.** The Railway project token of the environment being deployed. `deploy.sh` sends it in a request header curl reads from its standard input, never on a command line, and never prints it |
-| `RAILWAY_ENVIRONMENT_ID` | no | unset | The Railway environment the token must be scoped to. Unset, that environment must be named `staging` or `production`, after the environment being deployed |
-| `DEPLOY_POLL_SECONDS` / `DEPLOY_POLL_ATTEMPTS` | no | `10` / `60` | How the Railway adapter waits for each deployment: that many polls, that far apart (ten minutes), then it fails |
-| `AZURE_CONTAINER_APP` | when the provider is `azure` | — | Container App base name; the adapter appends `-<environment>` |
-| `KUBE_DEPLOYMENT` | when the provider is `kubectl` | — | Deployment to restart; the namespace is the environment |
-| `STAGING_URL` / `PRODUCTION_URL` | when a provider is set | unset | Base URL of the smoke check (§4). Missing once a provider is set: the smoke check fails |
-| `HEALTH_PATH` | no | `/` | Path appended to the smoke URL. The smoke check sends no key, and with a key configured every route needs one, `/metrics` included (D-24), so a keyed environment has no path that answers it 2xx yet |
-
 ## 4. First run
 
 **Locally, with no credentials (synthetic market).** Only Docker is needed; the .NET SDK and Node are needed only to
@@ -113,15 +99,14 @@ only, `ApiKeys__Keys__*`, `Database__ConnectionString` and, optionally, the Alpa
 `Cors__AllowedOrigins__<n>` set to the dashboard's exact origin; the dashboard image built with `VITE_API_BASE_URL`
 set to the API's public URL (D-16); a Postgres 17
 beside it with the migrations applied (outside Development the API does not apply them); TLS in front of anything
-served beyond localhost ([`CONVENTIONS.md`](CONVENTIONS.md) §12). Then set the smoke check's variables wherever you
-run it: `STAGING_URL` or `PRODUCTION_URL`, the environment's base URL, and `HEALTH_PATH`. The smoke check sends no
-key, so against an environment with a key configured it cannot pass yet: every route needs a key there, `/metrics`
-included (D-24).
+served beyond localhost ([`CONVENTIONS.md`](CONVENTIONS.md) §12). Then note the environment's base URL for the
+health check (§9). Against an environment with a key configured that check needs a key holding `metrics:read`: every
+route needs a key there, `/metrics` included (D-24).
 
 ## 5. Images
 
 Each release builds every image **once**, tagged with the version `X.Y.Z` (§12), and deploys that exact image. The
-host never builds from source: it pulls the tag `scripts/deploy.sh` names and runs it.
+host never builds from source: it pulls the tag and runs it.
 
 ```bash
 VERSION=$(bash scripts/check-versions.sh --print)
@@ -166,8 +151,10 @@ command, sweep any leftover with `docker ps -aq --filter label=dev.wheel-strateg
 
 ```bash
 # point the environment's tag at a known-good X.Y.Z and redeploy (§9, §10)
-for img in $IMAGES; do docker buildx imagetools create --prefer-index=false --tag "$img:staging" "$img:1.3.0"; done
-bash scripts/deploy.sh staging 1.3.0     # production: the same with "production"
+for img in $REGISTRY/wheel-strategy-dashboard $REGISTRY/wheel-strategy-dashboard-dashboard; do
+  docker buildx imagetools create --prefer-index=false --tag "$img:staging" "$img:1.3.0"
+done
+# then have the host pull :staging again (§10); production: the same with "production"
 ```
 
 Locally there is nothing to roll: check out the commit and run `docker compose up --build` again. The
@@ -182,7 +169,7 @@ Locally there is nothing to roll: check out the commit and run `docker compose u
 | Every route answers 401, `/metrics` included | No `X-Api-Key` header, or an unknown key | Send a configured key; Prometheus sends one holding `metrics:read` ([`OBSERVABILITY.md`](OBSERVABILITY.md) §1) |
 | The API logs `Failed to determine the https port for redirect` | `Program.cs` calls `UseHttpsRedirection`, and the container listens on HTTP only; the request is served over HTTP | None needed locally. TLS comes with the first deployed environment |
 | Outside Development the API starts though `Database__ConnectionString` is unset | `DatabaseOptions` is bound without validation, so the API starts and the routes that read the database fail when called, while the scan job logs each failed step by its exception type. In Development the start-up migration fails instead and the API stops | Set `Database__ConnectionString` (§3) |
-| The smoke check fails with the API up | The API has a key configured, and every route needs one, `/metrics` included (D-24); the smoke check sends none | None yet: check the environment by hand with a key (§4) |
+| A health check fails with 401 while the API is up | The API has a key configured, and every route needs one, `/metrics` included (D-24); the check sent none | Send a key holding `metrics:read` (§9) |
 
 ## 8. Production
 
@@ -192,8 +179,8 @@ There is no production environment yet. What is fixed:
   `:production-previous`. The SDK (`global.json`), every NuGet version (`Directory.Packages.props`), the pnpm
   lockfile and the base images by tag are pinned too.
 - **What differs from local:** `ASPNETCORE_ENVIRONMENT` is not `Development`, so `/openapi/v1.json` is not served and
-  the API does not apply migrations at start-up. The host, its secrets, TLS and the smoke URL are chosen with the
-  first deployed environment.
+  the API does not apply migrations at start-up. The host, its secrets, TLS and the health check's URL are chosen
+  with the first deployed environment.
 - **Market data:** a paper-account Alpaca key, or none for the synthetic market (T-2).
 
 ## 9. Deploying and rolling back
@@ -203,33 +190,24 @@ A release to an environment is, in order:
 1. Copy what runs now to `:<environment>-previous`, when `:<environment>` already exists. The first deploy of an
    environment has none.
 2. Point `:<environment>` at the digest you built (§11).
-3. Run `bash scripts/deploy.sh <environment> <version>` and then `bash scripts/smoke-check.sh <environment>`, which
-   needs `STAGING_URL` or `PRODUCTION_URL` to answer 2xx on `HEALTH_PATH`.
+3. Have the host pull `:<environment>` again and restart each service (§10), then check that `/metrics` on the
+   environment's base URL answers 2xx: without a key on a keyless API, with a key holding `metrics:read` on a keyed
+   one (D-24). The API maps no health endpoint of its own ([`OBSERVABILITY.md`](OBSERVABILITY.md) §3).
 4. If either fails, point `:<environment>` back at `:<environment>-previous`, deploy that version, and stop. On the
    first deploy there is no previous image: `:<environment>` stays on the new digest, and the rollback is yours.
 
-In the original release pipeline these steps run in a `promote.sh` step that is not part of this repository; the
-references to it in `scripts/deploy.sh` mean this sequence. Nothing else in this repository moves a tag. Until
-`DEPLOY_PROVIDER` names an adapter, `deploy.sh` deploys nothing and says so; once it does, a missing input or smoke
-URL fails the release.
+This copy moves no tag and deploys nothing on its own: these steps are yours to run, by hand or in your own pipeline.
 
-## 10. Host adapter
+## 10. Hosting
 
-`scripts/deploy.sh` is the only file that runs a host command. `DEPLOY_PROVIDER` selects the function: `railway`
-(current), `azure` or `kubectl`. Swapping hosts is a change to that function and the names it reads.
-
-**Railway.** Each image in `IMAGES` runs on one Railway service whose source is the moving tag: `<image>:staging` in
-the staging environment, `<image>:production` in production. The adapter starts a new deployment of each service,
-which pulls the tag again; it never builds from a repository. A keyless API on that service must set `AllowedHosts` to an explicit list with no `*`, not even `a;*`. Development ignores the setting only when the API is keyless; a keyed Development API honors an explicit list. If Prometheus scrapes the service, the scrape host has to be in the list (D-18, T-12). That list stops DNS rebinding only. It does not limit who calls the service: a keyless API reachable on a public domain is open to anyone who reaches it (D-18, T-14). Before deploying anything it refuses a token scoped to
-another environment, a service in that environment that builds from a repository or runs no image, an image no
-service (or more than one) runs, and a tag the registry holds no digest for. It then deploys each service in
-`IMAGES` order and polls it until `SUCCESS` (or `SLEEPING`), failing on `FAILED`, `CRASHED`, `REMOVED`, `REMOVING`,
-`SKIPPED`, an approval it cannot give, or no success within the polls. A deployment that runs a different digest from
-the one the registry holds for the tag also fails. The service must be able to pull from your registry (a credential
-stored on the Railway service, if the registry is private).
-
-**Another host.** Set `DEPLOY_PROVIDER` to `azure` or `kubectl`, or add a function beside `deploy_railway` and a
-matching `case` arm. Keep the tag promotion, the smoke URLs and `HEALTH_PATH` as they are.
+This copy carries no host adapter: deploy the images with your host's own tooling. Run each image as one service
+whose source is the moving tag (`<image>:staging` in staging, `<image>:production` in production), and deploy by
+pulling that tag again, never by building from a repository. The service must be able to pull from your registry (a
+credential stored on the host, if the registry is private). A keyless API on a host must set `AllowedHosts` to an
+explicit list with no `*`, not even `a;*`. Development ignores the setting only when the API is keyless; a keyed
+Development API honors an explicit list. If Prometheus scrapes the service, the scrape host has to be in the list
+(D-18, T-12). That list stops DNS rebinding only. It does not limit who calls the service: a keyless API reachable on
+a public domain is open to anyone who reaches it (D-18, T-14).
 
 To roll back by hand, deploy an earlier `:X.Y.Z`: the tags are the history, every image together (§6).
 `--prefer-index=false` copies the image's own manifest; without it, `imagetools create` wraps a single-platform image
@@ -258,6 +236,6 @@ bump the version before building the next release. The rules for bumping are in 
 
 ## 13. Promotion flow
 
-Build every image once as `:X.Y.Z` (§5), deploy that digest to staging (§9), smoke-check it, then promote the same
+Build every image once as `:X.Y.Z` (§5), deploy that digest to staging (§9), check it, then promote the same
 digest to production: production never rebuilds. Tag the released commit `vX.Y.Z` once production is up. Rolling
 back is deploying an earlier `:X.Y.Z` (§6).

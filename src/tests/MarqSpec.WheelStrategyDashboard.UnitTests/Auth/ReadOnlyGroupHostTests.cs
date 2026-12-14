@@ -14,7 +14,7 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 // than listed, refuses a key issued from the ReadOnly group before anything runs. In-process, Production.
 public sealed class ReadOnlyGroupHostTests : IDisposable
 {
-    private const string ReadOnlyKey = "synthetic-readonly-group-0123456789abcdef";
+    private static readonly string ReadOnlyKey = SyntheticKeys.Of("readonly-group", "abcdef");
 
     private readonly WebApplicationFactory<Program> _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
     {

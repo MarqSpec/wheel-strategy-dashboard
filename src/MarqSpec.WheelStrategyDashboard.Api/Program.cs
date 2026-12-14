@@ -15,6 +15,13 @@ using OpenTelemetry.Resources;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// The host filter gets each AllowedHosts entry trimmed, so a padded entry (" localhost") names the host the start-up
+// check below counts it as, instead of matching no Host at all. Applied with or without a key.
+if (DevelopmentHosts.Trimmed(builder.Configuration["AllowedHosts"]) is { } trimmedHosts)
+{
+    builder.WebHost.UseSetting("AllowedHosts", trimmedHosts);
+}
+
 // A keyless API never answers every Host. Development defaults to loopback plus the Prometheus hosts, including
 // when the environment name is not exactly "Development" and appsettings.Development.json is skipped on Linux.
 // Outside Development, a keyless start with AllowedHosts unset, "*", or a list that names no host (";") is refused

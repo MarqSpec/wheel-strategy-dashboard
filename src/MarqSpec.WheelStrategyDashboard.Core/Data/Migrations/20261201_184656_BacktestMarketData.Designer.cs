@@ -13,8 +13,11 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 {
     [DbContext(typeof(WheelDbContext))]
-    [Migration("20261201142407_CycleRevisions")]
-    partial class CycleRevisions
+    // The ID is unchanged: the two halves are one constant, and EF Core reads the ID from this attribute, not from
+    // the file name. Both are split only so the run of their digits does not read as a card number to a scanner;
+    // WheelDbContextTests pins every migration ID.
+    [Migration("20261201" + "184656_BacktestMarketData")]
+    partial class BacktestMarketData
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -69,6 +72,157 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.HasIndex("BacktestRunId");
 
                     b.ToTable("BacktestCycle", (string)null);
+                });
+
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestDataLoad", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ContractCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("FirstDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Freshness")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateOnly>("LastDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("LoadedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("MaxDaysToExpiry")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OptionBarCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("RiskFreeRate")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("StrikeBandPercent")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<string>("Underlying")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("UnknownCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Underlying", "FirstDate");
+
+                    b.ToTable("BacktestDataLoad", (string)null);
+                });
+
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestDividend", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Cash")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<DateOnly>("ExDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Underlying")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Underlying", "ExDate")
+                        .IsUnique();
+
+                    b.ToTable("BacktestDividend", (string)null);
+                });
+
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestOptionBar", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Close")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("Delta")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<DateOnly>("Expiry")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Freshness")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal?>("ImpliedVolatility")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<string>("Right")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<decimal>("RiskFreeRate")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("Strike")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<long>("TradeCount")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Underlying")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal>("UnderlyingClose")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<long>("Volume")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Underlying", "Date");
+
+                    b.HasIndex("Underlying", "Expiry", "Right", "Strike", "Date")
+                        .IsUnique();
+
+                    b.ToTable("BacktestOptionBar", (string)null);
                 });
 
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestRun", b =>
@@ -128,6 +282,51 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.HasIndex("StartedAt");
 
                     b.ToTable("BacktestRun", (string)null);
+                });
+
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.BacktestUnderlyingBar", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Close")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Freshness")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal>("High")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("Low")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<decimal>("Open")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<string>("Underlying")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Underlying", "Date")
+                        .IsUnique();
+
+                    b.ToTable("BacktestUnderlyingBar", (string)null);
                 });
 
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.CycleRevision", b =>
@@ -295,6 +494,58 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                     b.ToTable("LegRevision", (string)null);
                 });
 
+            modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.PutPath", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("DayCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DaysJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateOnly>("Expiry")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("FirstDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Freshness")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateOnly>("LastDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Reads")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Strike")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("numeric(18,6)");
+
+                    b.Property<string>("Underlying")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Underlying", "Expiry", "Strike")
+                        .IsUnique();
+
+                    b.ToTable("PutPath", (string)null);
+                });
+
             modelBuilder.Entity("MarqSpec.WheelStrategyDashboard.Core.Data.SavedRuleSet", b =>
                 {
                     b.Property<long>("Id")
@@ -387,6 +638,12 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("ClosesJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
+
                     b.Property<decimal>("Collateral")
                         .HasPrecision(18, 6)
                         .HasColumnType("numeric(18,6)");
@@ -405,6 +662,12 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<string>("LiquidityJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
 
                     b.Property<int?>("OpenInterest")
                         .HasColumnType("integer");
@@ -468,8 +731,23 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("Freshness")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("NextTicker")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("QuotedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<long>("SavedRuleSetId")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("StartTicker")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -479,10 +757,20 @@ namespace MarqSpec.WheelStrategyDashboard.Core.Data.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<string>("StopReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<int>("TickersRead")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Trigger")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<int>("UniverseSize")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

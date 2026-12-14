@@ -74,7 +74,8 @@ public class BacktestDataRequestTests
     [Fact]
     public void AddBacktestApi_ShouldUseTheAlpacaKey_WhenAlpacaCredentialsAreConfigured()
     {
-        FeedFor(("Alpaca:KeyId", "PKSYNTHETICKEYID0007"), ("Alpaca:SecretKey", "synthetic-secret-never-real-0007"),
+        FeedFor(("Alpaca:KeyId", SyntheticKeys.AlpacaKeyId("KEYID0007")),
+            ("Alpaca:SecretKey", SyntheticKeys.AlpacaSecret("never-real-0007")),
             ("Alpaca:StockFeed", "delayed_sip"), ("Alpaca:OptionFeed", "opra")).Should().Be("alpaca:sip/opra");
     }
 

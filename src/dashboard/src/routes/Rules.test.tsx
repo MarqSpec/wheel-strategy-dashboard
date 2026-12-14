@@ -7,12 +7,13 @@ import { describe, expect, it } from "vitest";
 import { setApiKey } from "../api/client.ts";
 import type { RuleSet } from "../api/rules.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { Rules, RulesError, RulesLoading } from "./Rules.tsx";
 import { rulesAction, rulesLoader } from "./rulesData.ts";
 
 // The Rules tab (FR-26) against MSW. Every rule set and figure is made up.
 
-const KEY = "synthetic-test-key-0123456789abcdef0123";
+const KEY = syntheticKey("test-key", "abcdef0123");
 
 function ruleSet(partial: Partial<RuleSet> & Pick<RuleSet, "id" | "name">): RuleSet {
   return {

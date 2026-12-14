@@ -5,8 +5,8 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 
 public class ApiKeyStoreTests
 {
-    private const string OwnerKey = "synthetic-owner-key-0123456789abcdef0123";
-    private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
+    private static readonly string OwnerKey = SyntheticKeys.Of("owner-key", "abcdef0123");
+    private static readonly string ReaderKey = SyntheticKeys.Of("reader-key", "abcdef012");
 
     private static ApiKeyStore Store(params ApiKeyEntry[] keys)
     {
@@ -71,14 +71,20 @@ public class ApiKeyStoreTests
         ]);
     }
 
+    // Absent, empty, unknown, the owner key in upper case, one character short, one too many, and with a leading space.
+    public static TheoryData<string?> NotExactlyAConfiguredKey => new()
+    {
+        null,
+        "",
+        SyntheticKeys.Of("unknown-key", "abcdef01"),
+        SyntheticKeys.Of("owner-key", "abcdef0123").ToUpperInvariant(),
+        SyntheticKeys.Of("owner-key", "abcdef012"),
+        SyntheticKeys.Of("owner-key", "abcdef01234"),
+        " " + SyntheticKeys.Of("owner-key", "abcdef0123"),
+    };
+
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("synthetic-unknown-key-0123456789abcdef01")]
-    [InlineData("SYNTHETIC-OWNER-KEY-0123456789ABCDEF0123")]
-    [InlineData("synthetic-owner-key-0123456789abcdef012")]
-    [InlineData("synthetic-owner-key-0123456789abcdef01234")]
-    [InlineData(" synthetic-owner-key-0123456789abcdef0123")]
+    [MemberData(nameof(NotExactlyAConfiguredKey))]
     public void Find_ShouldReturnNull_WhenThePresentedKeyIsNotExactlyAConfiguredKey(string? presented)
     {
         TwoKeys().Find(presented).Should().BeNull();

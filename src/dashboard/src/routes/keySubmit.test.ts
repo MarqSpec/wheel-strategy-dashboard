@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { hasApiKey } from "../api/client.ts";
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { positionsAction, positionsLoader } from "./positionsData.ts";
 import { rulesAction, rulesLoader } from "./rulesData.ts";
 import { scannerAction, scannerLoader } from "./scannerData.ts";
@@ -11,7 +12,7 @@ import { scannerAction, scannerLoader } from "./scannerData.ts";
 // The key form's submit belongs to the tab that showed it: only that tab's next loader run treats a 401 as the key
 // just entered being refused. A read of any other action, even one that runs first, still retries without the key.
 
-const KEY = "synthetic-refused-key-0123456789abcdef01";
+const KEY = syntheticKey("refused-key", "abcdef01");
 
 /** Every route refuses every call, with or without a key, and records the key each call presented. */
 function refuseEverything(): Array<{ path: string; key: string | null }> {

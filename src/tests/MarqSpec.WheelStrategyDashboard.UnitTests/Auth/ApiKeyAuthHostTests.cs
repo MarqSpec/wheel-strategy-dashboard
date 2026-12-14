@@ -19,10 +19,10 @@ namespace MarqSpec.WheelStrategyDashboard.UnitTests.Auth;
 // nothing; only the test that proves validation runs first keeps the real one.
 public class ApiKeyAuthHostTests
 {
-    private const string ReaderKey = "synthetic-reader-key-0123456789abcdef012";
-    private const string WriterKey = "synthetic-writer-key-0123456789abcdef012";
-    private const string UnknownKey = "synthetic-unknown-key-0123456789abcdef01";
-    private const string MetricsKey = "synthetic-metrics-key-0123456789abcdef01";
+    private static readonly string ReaderKey = SyntheticKeys.Of("reader-key", "abcdef012");
+    private static readonly string WriterKey = SyntheticKeys.Of("writer-key", "abcdef012");
+    private static readonly string UnknownKey = SyntheticKeys.Of("unknown-key", "abcdef01");
+    private static readonly string MetricsKey = SyntheticKeys.Of("metrics-key", "abcdef01");
 
     // The filter schema is a scanner:read route that needs no database.
     private const string ScannerReadRoute = "/api/scanner/filter-schema";
@@ -327,6 +327,41 @@ public class ApiKeyAuthHostTests
                 StringComparison.Ordinal));
     }
 
+    // A padded entry names the host it looks like: the start-up check and the host filter read the same trimmed list,
+    // so the named host is answered and a rebound Host is still 400.
+    [Theory]
+    [InlineData("localhost ;127.0.0.1")]
+    [InlineData(" localhost")]
+    [InlineData("; localhost ;")]
+    [InlineData("localhost;127.0.0.1")]
+    public async Task Get_ShouldAnswerAPaddedHost_WhenKeylessOutsideDevelopment(string allowedHosts)
+    {
+        using var factory = Factory(new Dictionary<string, string?> { ["AllowedHosts"] = allowedHosts }, "Production");
+        using var client = factory.CreateClient();
+
+        using var allowed = await SendAsync(client, "localhost");
+        using var rebound = await SendAsync(client, "rebind.evil.example");
+
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK);
+        rebound.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    // The trim applies with a key too: the host filter runs before authentication either way.
+    [Fact]
+    public async Task Get_ShouldAnswerAPaddedHost_WhenAKeyIsConfigured()
+    {
+        var settings = new Dictionary<string, string?>(ConfiguredKeys) { ["AllowedHosts"] = " localhost ;127.0.0.1" };
+        using var factory = Factory(settings, "Production");
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(ApiKeyAuthenticationHandler.HeaderName, ReaderKey);
+
+        using var allowed = await SendAsync(client, "localhost");
+        using var rebound = await SendAsync(client, "rebind.evil.example");
+
+        allowed.StatusCode.Should().Be(HttpStatusCode.OK);
+        rebound.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     [Fact]
     public async Task Get_ShouldReturn401_WhenNoKeyIsConfiguredAndAnUnknownKeyIsPresented()
     {
@@ -452,7 +487,7 @@ public class ApiKeyAuthHostTests
     [Fact]
     public void Start_ShouldNotEchoTheKey_WhenTheConfiguredKeyIsTooShort()
     {
-        const string shortKey = "synthetic-short-key";
+        var shortKey = SyntheticKeys.Named("short-key");
         using var factory = Factory(new Dictionary<string, string?>
         {
             ["ApiKeys:Keys:0:Name"] = "owner",

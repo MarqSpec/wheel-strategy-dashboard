@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { server } from "../test/server.ts";
+import { syntheticKey } from "../test/syntheticKey.ts";
 import { markKeySubmitted } from "./apiKey.ts";
 import { ApiError, hasApiKey, request, setApiKey } from "./client.ts";
 
@@ -49,7 +50,7 @@ describe("request", () => {
   });
 
   it("should retry once without a stored key when that key is rejected", async () => {
-    const stored = "synthetic-stored-key-0123456789abcdef";
+    const stored = syntheticKey("stored-key", "abcdef");
     setApiKey(stored);
     const seen: Array<string | null> = [];
     server.use(
@@ -66,7 +67,7 @@ describe("request", () => {
   });
 
   it("should not retry a key the call says the viewer just submitted", async () => {
-    const stored = "synthetic-stored-key-0123456789abcdef";
+    const stored = syntheticKey("stored-key", "abcdef");
     setApiKey(stored);
     let calls = 0;
     server.use(
@@ -84,7 +85,7 @@ describe("request", () => {
   });
 
   it("should retry a stored key without it when another action marked a submit the call does not carry", async () => {
-    const stored = "synthetic-stored-key-0123456789abcdef";
+    const stored = syntheticKey("stored-key", "abcdef");
     setApiKey(stored);
     markKeySubmitted("positions");
     const seen: Array<string | null> = [];
@@ -101,7 +102,7 @@ describe("request", () => {
   });
 
   it("should keep a stored key when the keyless retry is also refused", async () => {
-    const stored = "synthetic-stored-key-0123456789abcdef";
+    const stored = syntheticKey("stored-key", "abcdef");
     setApiKey(stored);
     server.use(http.get("/api/thing", () => new HttpResponse(null, { status: 401 })));
 
@@ -110,7 +111,7 @@ describe("request", () => {
   });
 
   it("should keep the stored key when the API answers 403", async () => {
-    const stored = "synthetic-stored-key-0123456789abcdef";
+    const stored = syntheticKey("stored-key", "abcdef");
     setApiKey(stored);
     server.use(
       http.get("/api/thing", () =>
